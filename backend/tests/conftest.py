@@ -36,14 +36,30 @@ def north_of_office(metres: float) -> tuple[float, float]:
     return OFFICE_LAT + metres / METRES_PER_DEGREE_LAT, OFFICE_LNG
 
 
-@pytest.fixture
-def db():
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
+
+
+def _make_test_engine():
+    """In-memory SQLite by default; set TEST_DATABASE_URL to run the suite against PostgreSQL."""
+    if TEST_DATABASE_URL:
+        from sqlalchemy import text
+        from app.database import make_engine
+        engine = make_engine(TEST_DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1))
+        with engine.begin() as conn:
+            conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public"))
+        return engine
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 
     @event.listens_for(engine, "connect")
     def _fk(conn, _):
         conn.execute("PRAGMA foreign_keys=ON")
 
+    return engine
+
+
+@pytest.fixture
+def db():
+    engine = _make_test_engine()
     Base.metadata.create_all(engine)
     TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     session = TestingSession()

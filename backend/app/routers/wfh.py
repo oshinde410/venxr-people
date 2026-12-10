@@ -80,7 +80,7 @@ def pending(actor: User = Depends(require_manager_or_admin), db: Session = Depen
 
 
 def _decide(db: Session, actor: User, request_id: int, approve: bool, comment: str | None) -> WfhRequestOut:
-    request = db.get(WfhRequest, request_id, with_for_update=True)
+    request = db.get(WfhRequest, request_id, with_for_update={"of": WfhRequest})
     if request is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "WFH request not found")
     hierarchy.ensure_can_approve(db, actor, request.user)
@@ -117,7 +117,7 @@ def reject(request_id: int, body: DecisionIn, actor: User = Depends(require_mana
 
 @router.post("/requests/{request_id}/cancel", response_model=WfhRequestOut)
 def cancel(request_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    request = db.get(WfhRequest, request_id, with_for_update=True)
+    request = db.get(WfhRequest, request_id, with_for_update={"of": WfhRequest})
     if request is None or request.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "WFH request not found")
     if request.status not in (RequestStatus.PENDING, RequestStatus.APPROVED):

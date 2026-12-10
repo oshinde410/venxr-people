@@ -149,7 +149,7 @@ def pending(actor: User = Depends(require_manager_or_admin), db: Session = Depen
 
 
 def _decide(db: Session, actor: User, request_id: int, approve: bool, comment: str | None) -> LeaveRequestOut:
-    request = db.get(LeaveRequest, request_id, with_for_update=True)
+    request = db.get(LeaveRequest, request_id, with_for_update={"of": LeaveRequest})
     if request is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Leave request not found")
     hierarchy.ensure_can_approve(db, actor, request.user)
@@ -190,7 +190,7 @@ def reject(request_id: int, body: DecisionIn, actor: User = Depends(require_mana
 
 @router.post("/requests/{request_id}/cancel", response_model=LeaveRequestOut)
 def cancel(request_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    request = db.get(LeaveRequest, request_id, with_for_update=True)
+    request = db.get(LeaveRequest, request_id, with_for_update={"of": LeaveRequest})
     if request is None or (request.user_id != user.id and not user.is_admin):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Leave request not found")
     was_approved = request.status == RequestStatus.APPROVED
