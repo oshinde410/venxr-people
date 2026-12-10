@@ -6,7 +6,7 @@ import Avatar from '../components/Avatar'
 import { useApi } from '../hooks/useApi'
 import { Button, Card, Chip, Empty, Field, Loadable, Modal, PageHead, Tabs } from '../components/ui'
 import { useToast } from '../components/Toast'
-import { formatDate, formatDateLong, formatMinutes, formatTime, parseLocalDate, todayISO, toISODate } from '../utils/format'
+import { formatDate, formatDateLong, formatMinutes, formatTime, formatWorkDuration, parseLocalDate, todayISO, toISODate } from '../utils/format'
 
 const STATUS = {
   IN_OFFICE: { label: 'In office', tone: 'success' },
@@ -30,7 +30,7 @@ function MemberHistory({ person, onClose }) {
               <div className="small muted">{formatTime(d.first_in)} – {d.last_out ? formatTime(d.last_out) : d.has_missed_checkout ? 'missed' : 'in progress'}</div>
             </div>
             <div style={{ textAlign: 'right' }}>
-              <div className="mono bold">{formatMinutes(d.minutes)}</div>
+              <div className="mono bold">{formatWorkDuration(d.minutes)}</div>
               {d.modes.includes('WFH') && <Chip>WFH</Chip>}
             </div>
           </div>

@@ -7,7 +7,7 @@ import AttendanceCard from '../components/AttendanceCard'
 import { useApi } from '../hooks/useApi'
 import { Alert, Button, Card, Chip, Empty, Field, Loadable, Modal, PageHead, StatusChip } from '../components/ui'
 import { useToast } from '../components/Toast'
-import { formatDate, formatDateLong, formatMinutes, formatTime, todayISO } from '../utils/format'
+import { formatDate, formatDateLong, formatMinutes, formatTime, formatWorkDuration, todayISO } from '../utils/format'
 
 function localInputValue(dateISO, hhmm) { return `${dateISO}T${hhmm}` }
 
@@ -137,7 +137,7 @@ export default function Attendance() {
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
-                    <div className="mono bold">{formatMinutes(day.minutes)}</div>
+                    <div className="mono bold">{formatWorkDuration(day.minutes)}</div>
                     <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
                       {day.modes.includes('WFH') && <Chip>WFH</Chip>}
                       {day.has_missed_checkout && <Chip tone="warning">Missed</Chip>}

@@ -1,17 +1,23 @@
 // Display helpers. Dates/times are shown in the device's local time zone, which for
 // Venxr employees is IST; attendance *days* are decided by the server in company time.
 
-export function formatMinutes(total) {
+function splitMinutes(total) {
   const minutes = Math.max(0, Math.floor(total || 0))
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
+  return [Math.floor(minutes / 60), minutes % 60]
+}
+
+export function formatMinutes(total) {
+  const [h, m] = splitMinutes(total)
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
 }
 
+export function formatWorkDuration(total) {
+  const [h, m] = splitMinutes(total)
+  return `${String(h).padStart(2, '0')} hr : ${String(m).padStart(2, '0')} min`
+}
+
 export function humanMinutes(total) {
-  const minutes = Math.max(0, Math.floor(total || 0))
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
+  const [h, m] = splitMinutes(total)
   if (!h) return `${m} min`
   return m ? `${h} h ${m} min` : `${h} h`
 }

@@ -1,27 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Laptop, Plus } from 'lucide-react'
 import { api, errorMessage } from '../api/client'
 import { useApi } from '../hooks/useApi'
 import { Alert, Button, Card, Empty, Field, Loadable, Modal, PageHead, StatusChip } from '../components/ui'
 import { useToast } from '../components/Toast'
-import { formatDate, todayISO, toISODate } from '../utils/format'
-
-function upcomingWorkdays(count, holidays) {
-  const days = []
-  const d = new Date()
-  while (days.length < count) {
-    const iso = toISODate(d)
-    if (d.getDay() !== 0 && d.getDay() !== 6 && !holidays.has(iso)) days.push(iso)
-    d.setDate(d.getDate() + 1)
-  }
-  return days
-}
+import { formatDate, todayISO } from '../utils/format'
 
 function RequestWfh({ onClose, onDone }) {
   const toast = useToast()
-  const holidaysApi = useApi('/holidays')
-  const holidays = useMemo(() => new Set((holidaysApi.data || []).map((h) => h.date)), [holidaysApi.data])
-  const choices = useMemo(() => upcomingWorkdays(15, holidays), [holidays])
   const [selected, setSelected] = useState(new Set())
   const [extra, setExtra] = useState('')
   const [reason, setReason] = useState('')
@@ -34,6 +20,8 @@ function RequestWfh({ onClose, onDone }) {
     else next.add(iso)
     return next
   })
+
+  const selectedDates = [...selected].sort()
 
   const submit = async () => {
     setBusy(true)
@@ -49,15 +37,13 @@ function RequestWfh({ onClose, onDone }) {
     }
   }
 
-  const allDates = [...new Set([...choices, ...selected])].sort()
-
   return (
     <Modal open onClose={onClose} title="Request work from home">
       <div className="stack">
         <div>
           <span className="label">Pick one or more days</span>
           <div className="row wrap mt1" role="group" aria-label="Dates">
-            {allDates.map((iso) => (
+            {selectedDates.map((iso) => (
               <button key={iso} type="button" className={`btn btn-sm ${selected.has(iso) ? 'btn-primary' : 'btn-secondary'}`}
                       aria-pressed={selected.has(iso)} onClick={() => toggle(iso)}>
                 {formatDate(iso, { weekday: 'short' })}
@@ -68,7 +54,7 @@ function RequestWfh({ onClose, onDone }) {
         <Field label="Another date" htmlFor="xd">
           <div className="row">
             <input id="xd" className="input" type="date" min={todayISO()} value={extra} onChange={(e) => setExtra(e.target.value)} />
-            <Button variant="secondary" disabled={!extra} onClick={() => { toggle(extra); setExtra('') }}>Add</Button>
+            <Button variant="secondary" disabled={!extra} onClick={() => { setSelected((s) => new Set(s).add(extra)); setExtra('') }}>Add</Button>
           </div>
         </Field>
         <Field label="Reason" htmlFor="wr">
