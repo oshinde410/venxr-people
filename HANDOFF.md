@@ -16,9 +16,9 @@ The source of truth for requirements is the assignment PDF `Venxr_Internship_Ass
 | Setup scripts (bootstrap, CSV import, demo seed) | **Done**, smoke-tested |
 | Frontend (React/Vite PWA) | **Complete, committed and built**; role/admin UI and local demo flows smoke-tested |
 | Docs (README, architecture, API, guides) | **Written and committed** |
-| Deployment config | **Dockerfile, `.dockerignore` and Render blueprint written**; image not built here (Docker unavailable) |
-| Deployment | **Not deployed**; no hosting accounts used |
-| Real-phone GPS testing | **Not done** — do not claim it works on phones until tested |
+| Deployment config | **Dockerfile, `.dockerignore` and Render staging blueprint written**; image not built here (Docker unavailable) |
+| Deployment | **Not deployed**; repository has no configured remote and no hosting account was accessed |
+| Real-phone GPS testing | **Not done**; user has a real Android/iPhone available to run the checklist after HTTPS deploy |
 
 Git: repo was created inside `venxr/` (the parent `C:\` is also a git repo — never commit there). Branch `main`.
 
@@ -115,12 +115,14 @@ The local implementation is built and its demo flows have been exercised. Last l
 
 Remaining tasks require access or devices not available in this workspace:
 
-1. **Deploy to staging/production:** create/configure the managed database and hosting account, set
-   production secrets, run the migration and bootstrap the first Super-admin. Docker was not
-   installed in the development environment, so the image itself has not been built here.
-2. **Phone GPS and PWA testing:** use the HTTPS deployment on Android/iOS; follow
-   `docs/MANUAL_TEST_CHECKLIST.md` for real in/outside fence, boundary, denied permission, GPS-off,
-   offline and refresh cases. Do not treat simulated desktop coordinates as a phone test.
+1. **Deploy staging:** user must push the repository to their private GitHub repo and create the
+   Render Blueprint in their own account. The current blueprint is intentionally free/demo-tier:
+   Render free web services sleep and free Postgres expires after 30 days. Do not use it for real
+   HR data; switch to paid always-on plans before production. Docker was unavailable locally, so the
+   container build was not run.
+2. **Phone GPS and PWA testing:** after the user deploys the app to HTTPS, test it on their Android
+   or iPhone using `docs/MANUAL_TEST_CHECKLIST.md` (inside/outside fence, boundary, denied permission,
+   GPS-off, offline and refresh). Do not treat simulated desktop coordinates as a phone test.
 3. **Go-live data:** Super-admin must enter verified Venxr office coordinates and HR must import
    verified employee data. Do not use the example demo organization for go-live.
 

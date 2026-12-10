@@ -2,6 +2,7 @@ services:
   - type: web
     name: venxr-people
     runtime: docker
+    plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     envVars:
