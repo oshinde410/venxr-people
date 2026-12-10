@@ -142,7 +142,7 @@ def main() -> None:
         for key, *_rest, manager_key in PEOPLE:
             users[key].manager_id = users[manager_key].id if manager_key else None
 
-        office = Office(name="Demo Office (replace with real location)", address="Set real address in Settings",
+        office = Office(name="Venh Technologies Pvt Ltd (Venxr), 1002, 10th Floor, Yashada Business Zone, Baner, Pune, Maharashtra 411045, India", address="Set real address in Settings",
                         latitude=args.lat, longitude=args.lng, radius_m=args.radius)
         db.add(office)
         db.flush()
