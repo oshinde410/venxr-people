@@ -1,6 +1,6 @@
-import { NavLink, Outlet, Link } from 'react-router-dom'
+import { NavLink, Outlet, Link, useLocation } from 'react-router-dom'
 import {
-  Award, Bell, CalendarDays, ClipboardCheck, FileText, Goal, House, LayoutGrid, Laptop, LogOut, MapPin, Network,
+  Award, Bell, CalendarDays, ChevronLeft, ClipboardCheck, FileText, Goal, House, LayoutGrid, Laptop, LogOut, MapPin, Network,
   Receipt, ScrollText, Settings, Star, Users, UserCog, WifiOff,
 } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
@@ -30,17 +30,39 @@ export function navItems({ isManager, isAdmin, isSuperAdmin }) {
 
 export default function Layout() {
   const auth = useAuth()
+  const { pathname } = useLocation()
   const online = useOnline()
   const { data: notes } = useApi('/notifications')
   const items = navItems(auth)
   const mobileItems = [...items.filter((i) => i.mobile), { to: '/more', label: 'More', icon: LayoutGrid }]
+  const isHome = pathname === '/'
+  const headerTitle = pathname.startsWith('/admin/employees') ? 'Employees'
+    : pathname.startsWith('/admin/leave') ? 'Leave setup'
+      : pathname.startsWith('/admin/settings') ? (auth.isSuperAdmin ? 'Office setup' : 'Holidays & audit')
+        : pathname.startsWith('/people/') ? 'Profile'
+          : pathname.startsWith('/policies/') ? 'Policies'
+            : ({
+                '/attendance': 'Attendance',
+                '/leave': 'Leave',
+                '/wfh': 'Request WFH',
+                '/approvals': 'Approvals',
+                '/team': 'Team',
+                '/people': 'People',
+                '/badges': 'Badges',
+                '/expenses': 'Expenses',
+                '/policies': 'Policies',
+                '/goals': 'Goals',
+                '/appraisals': 'Appraisals',
+                '/notifications': 'Notifications',
+                '/more': 'More',
+              }[pathname] || 'Venxr People')
 
   return (
     <div className="app">
       <header className="topbar">
         <Link to="/" className="brand" aria-label="Venxr People home">
-          <Logo size={24} color="#FFFFFF" />
-          <span className="brand-name">venxr <span>people</span></span>
+          {isHome ? <Logo size={24} color="#FFFFFF" /> : <ChevronLeft size={22} aria-hidden />}
+          <span className="brand-name">{isHome ? <>venxr <span>people</span></> : headerTitle}</span>
         </Link>
         <div className="row" style={{ gap: 0 }}>
           <Link to="/notifications" className="icon-btn" aria-label={`Notifications${notes?.unread ? `, ${notes.unread} unread` : ''}`}>

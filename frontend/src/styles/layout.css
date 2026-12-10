@@ -3,10 +3,10 @@
 .topbar {
   position: sticky; top: 0; z-index: 30; background: var(--navy); color: var(--white);
   height: calc(var(--topbar-h) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) var(--s1) 0 var(--s2);
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid var(--sky);
 }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--white); text-decoration: none; }
-.brand-name { font-family: var(--font-heading); font-weight: 700; font-size: 18px; letter-spacing: -0.2px; }
+.brand-name { font-family: var(--font-heading); font-weight: 700; font-size: 17px; letter-spacing: -0.2px; white-space: nowrap; }
 .brand-name span { color: var(--sky); font-weight: 500; }
 .topbar .icon-btn { color: var(--white); }
 .dot { position: absolute; top: 9px; right: 9px; min-width: 16px; height: 16px; border-radius: 8px; background: var(--coral); color: var(--navy); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 4px; }
@@ -16,8 +16,8 @@
 .page-head p { color: var(--muted); font-size: 14px; }
 
 .bottomnav {
-  position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: var(--white); border-top: 1px solid var(--line);
-  height: calc(var(--bottomnav-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: var(--arctic); border-top: 1.5px solid var(--navy);
+  height: calc(var(--bottomnav-h) + env(safe-area-inset-bottom)); padding: 4px 4px env(safe-area-inset-bottom);
   display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
 }
 .bottomnav a {
@@ -25,7 +25,11 @@
   text-decoration: none; color: var(--muted); font-size: 11px; font-weight: 600; position: relative;
 }
 .bottomnav a.active { color: var(--navy); }
-.bottomnav a.active::before { content: ''; position: absolute; top: 0; width: 32px; height: 3px; border-radius: 0 0 3px 3px; background: var(--navy); }
+.bottomnav a.active::before {
+  content: ''; position: absolute; top: 4px; width: 38px; height: 27px; border: 1.5px solid var(--navy);
+  border-radius: var(--pill); background: var(--periwinkle); box-shadow: 2px 2px 0 var(--navy);
+}
+.bottomnav a svg, .bottomnav a span { position: relative; z-index: 1; }
 
 .sidebar { display: none; }
 @media (min-width: 960px) {
@@ -48,13 +52,33 @@
 /* More menu (mobile) */
 .menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s1); }
 .menu-tile {
-  background: var(--white); border-radius: var(--radius); padding: var(--s2) var(--s1); display: flex; flex-direction: column;
-  align-items: center; gap: var(--s1); text-decoration: none; color: var(--navy); font-size: 13px; font-weight: 600; box-shadow: var(--shadow); text-align: center;
+  background: var(--lavender); border: 1.5px solid var(--navy); border-radius: 14px; padding: var(--s2) var(--s1); display: flex; flex-direction: column;
+  align-items: center; gap: var(--s1); text-decoration: none; color: var(--navy); font-size: 13px; font-weight: 600; box-shadow: var(--shadow-card); text-align: center;
 }
 
 /* Auth screens */
 .auth-wrap { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; justify-content: center; padding: var(--s3); background: var(--navy); }
-.auth-card { background: var(--white); border-radius: 24px; padding: var(--s4) var(--s3); width: 100%; max-width: 420px; margin: 0 auto; }
+.auth-card { background: var(--arctic); border: 1.5px solid var(--navy); border-radius: 18px; padding: var(--s4) var(--s3); width: 100%; max-width: 420px; margin: 0 auto; box-shadow: 4px 4px 0 var(--sky); }
 .auth-brand { color: var(--white); text-align: center; margin-bottom: var(--s4); }
 .auth-brand .brand-name { font-size: 26px; }
 .auth-brand p { color: var(--sky); margin-top: 4px; font-size: 14px; }
+
+.grid-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--s2); }
+
+@media (max-width: 719px) {
+  .content { padding: 12px 16px calc(var(--bottomnav-h) + 20px + env(safe-area-inset-bottom)); }
+  .page-head h1 { display: none; }
+  .page-head { align-items: center; margin-bottom: 4px; }
+  .page-head > div:first-child:has(h1:only-child) { display: none; }
+  .auth-wrap { justify-content: flex-start; padding: 0; background: var(--arctic); }
+  .auth-brand {
+    width: 100%; min-height: 218px; padding: calc(28px + env(safe-area-inset-top)) 24px 24px;
+    margin: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; text-align: left;
+    background: var(--navy); flex-shrink: 0;
+  }
+  .auth-brand > .row { justify-content: flex-start !important; }
+  .auth-brand .brand-name { white-space: nowrap; }
+  .auth-brand p { max-width: 280px; }
+  .auth-card { max-width: 480px; border: 0; border-radius: 0; box-shadow: none; background: transparent; padding: 28px 24px 36px; }
+  .auth-card h1 { margin-bottom: 4px; }
+}

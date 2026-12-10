@@ -1,10 +1,10 @@
 /* Venxr design tokens — Appendix A of the assignment brief. */
 :root {
-  --navy: #050545;
-  --arctic: #F8F9FD;
+  --navy: #070744;
+  --arctic: #F7F8FD;
   --sky: #83C2F8;
   --graphite: #1A1A1A;
-  --lavender: #DFE6FF;
+  --lavender: #E1E8FF;
   --periwinkle: #B7D2FF;
   --emerald: #04CA95;
   --coral: #FF7D85;
@@ -18,7 +18,7 @@
   --amber-tint: #FFF3CF;
   --lilac-tint: #ECE8FF;
   --muted: #55576E;          /* secondary text on light backgrounds (7.4:1 on white) */
-  --line: #E3E7F5;
+  --line: #C4D0F2;
 
   --font-heading: 'Plus Jakarta Sans', system-ui, sans-serif;
   --font-body: 'Poppins', system-ui, sans-serif;
@@ -35,7 +35,9 @@
   --radius: 16px;
   --radius-sm: 8px;
   --pill: 999px;
-  --shadow: 0 1px 2px rgba(5, 5, 69, 0.06), 0 8px 24px rgba(5, 5, 69, 0.06);
+  --shadow: 0 2px 8px rgba(7, 7, 68, 0.08);
+  --shadow-card: 3px 4px 0 var(--navy);
+  --shadow-button: 3px 3px 0 var(--sky);
   --topbar-h: 56px;
   --bottomnav-h: 64px;
   --sidebar-w: 248px;
