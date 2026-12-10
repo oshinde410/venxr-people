@@ -1,0 +1,42 @@
+/* Venxr design tokens — Appendix A of the assignment brief. */
+:root {
+  --navy: #050545;
+  --arctic: #F8F9FD;
+  --sky: #83C2F8;
+  --graphite: #1A1A1A;
+  --lavender: #DFE6FF;
+  --periwinkle: #B7D2FF;
+  --emerald: #04CA95;
+  --coral: #FF7D85;
+  --amber: #FEC530;
+  --lilac: #B8A9FE;
+  --white: #FFFFFF;
+
+  /* Tints for status chips: coloured background + dark text keeps contrast >= 4.5:1. */
+  --emerald-tint: #D5F7EC;
+  --coral-tint: #FFE3E5;
+  --amber-tint: #FFF3CF;
+  --lilac-tint: #ECE8FF;
+  --muted: #55576E;          /* secondary text on light backgrounds (7.4:1 on white) */
+  --line: #E3E7F5;
+
+  --font-heading: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-body: 'Poppins', system-ui, sans-serif;
+
+  /* Spacing scale: 8, 16, 24, 32, 40, 56, 72 */
+  --s1: 8px;
+  --s2: 16px;
+  --s3: 24px;
+  --s4: 32px;
+  --s5: 40px;
+  --s6: 56px;
+  --s7: 72px;
+
+  --radius: 16px;
+  --radius-sm: 8px;
+  --pill: 999px;
+  --shadow: 0 1px 2px rgba(5, 5, 69, 0.06), 0 8px 24px rgba(5, 5, 69, 0.06);
+  --topbar-h: 56px;
+  --bottomnav-h: 64px;
+  --sidebar-w: 248px;
+}

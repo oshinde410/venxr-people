@@ -1,0 +1,127 @@
+import { useState } from 'react'
+import { ExternalLink, MapPin } from 'lucide-react'
+import { api, errorMessage } from '../../api/client'
+import { useAuth } from '../../auth/AuthContext'
+import { useApi } from '../../hooks/useApi'
+import { useGeolocation } from '../../hooks/useGeolocation'
+import { useToast } from '../../components/Toast'
+import { Alert, Button, Card, Field, Loadable, Modal, PageHead, StatusChip } from '../../components/ui'
+import { todayISO } from '../../utils/format'
+
+export default function Settings() {
+  const { isSuperAdmin } = useAuth()
+  const toast = useToast()
+  const settings = useApi('/settings')
+  const offices = useApi('/offices', { enabled: isSuperAdmin })
+  const holidays = useApi('/holidays')
+  const audit = useApi('/audit-logs')
+  const geo = useGeolocation()
+  const [settingsForm, setSettingsForm] = useState(null)
+  const [officeModal, setOfficeModal] = useState(false)
+  const [office, setOffice] = useState({ name: '', address: '', latitude: '', longitude: '', radius_m: 100, is_active: true })
+  const [holiday, setHoliday] = useState({ date: todayISO(), name: '' })
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const data = settingsForm || settings.data
+  const setSetting = (key) => (event) => setSettingsForm((old) => ({ ...(old || settings.data), [key]: event.target.value }))
+
+  const saveSettings = async (event) => {
+    event.preventDefault(); setBusy(true); setError(null)
+    try {
+      await api.put('/settings', { ...data, max_gps_accuracy_m: Number(data.max_gps_accuracy_m) })
+      settings.reload(); setSettingsForm(null); toast('Company settings updated')
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
+  const useLocation = async () => {
+    setError(null)
+    try {
+      const fix = await geo.locate()
+      setOffice((old) => ({ ...old, latitude: fix.latitude, longitude: fix.longitude }))
+    } catch (e) { setError(errorMessage({ response: { data: { detail: e.code } } }, 'Could not get your location')) }
+  }
+
+  const saveOffice = async (event) => {
+    event.preventDefault(); setBusy(true); setError(null)
+    try {
+      await api.post('/offices', { ...office, latitude: Number(office.latitude), longitude: Number(office.longitude), radius_m: Number(office.radius_m) })
+      offices.reload(); setOfficeModal(false); setOffice({ name: '', address: '', latitude: '', longitude: '', radius_m: 100, is_active: true }); toast('Office added')
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
+  const addHoliday = async (event) => {
+    event.preventDefault(); setBusy(true); setError(null)
+    try { await api.post('/holidays', holiday); holidays.reload(); setHoliday({ date: todayISO(), name: '' }); toast('Holiday added') }
+    catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
+  const deleteHoliday = async (id) => {
+    try { await api.delete(`/holidays/${id}`); holidays.reload(); toast('Holiday removed') } catch (e) { toast(errorMessage(e), 'error') }
+  }
+
+  return (
+    <div className="stack">
+      <PageHead title={isSuperAdmin ? 'Offices & settings' : 'Holidays & audit'} />
+      {error && <Alert tone="danger">{error}</Alert>}
+      {isSuperAdmin && (
+        <>
+          <Card title="Company settings">
+            <Loadable {...settings}>
+              {data && <form className="grid-two" onSubmit={saveSettings}>
+                <Field label="Company name"><input className="input" value={data.company_name} onChange={setSetting('company_name')} /></Field>
+                <Field label="Timezone"><input className="input" value={data.timezone} onChange={setSetting('timezone')} /></Field>
+                <Field label="Maximum GPS accuracy (metres)"><input className="input" type="number" min="10" max="1000" value={data.max_gps_accuracy_m} onChange={setSetting('max_gps_accuracy_m')} /></Field>
+                <Field label="Weekend days" hint="ISO weekdays, 1=Mon through 7=Sun"><input className="input" value={data.weekend_days} onChange={setSetting('weekend_days')} /></Field>
+                <div><Button type="submit" loading={busy}>Save settings</Button></div>
+              </form>}
+            </Loadable>
+          </Card>
+          <Card title="Office geofences" action={<Button onClick={() => setOfficeModal(true)}><MapPin size={18} /> Add office</Button>}>
+            <Loadable {...offices}>
+              <div className="list">{(offices.data || []).map((item) => (
+                <div className="list-item" key={item.id}>
+                  <div className="grow"><div className="bold">{item.name}</div><div className="tiny muted">{item.address || 'No address'} · {item.radius_m} m · {item.latitude}, {item.longitude}</div></div>
+                  <StatusChip status={item.is_active ? 'APPROVED' : 'CANCELLED'} />
+                  <a className="icon-btn" href={`https://www.google.com/maps?q=${item.latitude},${item.longitude}`} target="_blank" rel="noreferrer" aria-label="Open office in Google Maps"><ExternalLink size={18} /></a>
+                </div>
+              ))}</div>
+            </Loadable>
+          </Card>
+        </>
+      )}
+
+      <Card title="Holidays">
+        <form className="row wrap" onSubmit={addHoliday}>
+          <Field label="Date"><input className="input" type="date" value={holiday.date} onChange={(e) => setHoliday((old) => ({ ...old, date: e.target.value }))} /></Field>
+          <Field label="Holiday name"><input className="input" value={holiday.name} onChange={(e) => setHoliday((old) => ({ ...old, name: e.target.value }))} required /></Field>
+          <Button type="submit" loading={busy} disabled={holiday.name.length < 2}>Add holiday</Button>
+        </form>
+        <Loadable {...holidays}>
+          <div className="list">{(holidays.data || []).map((item) => <div className="list-item" key={item.id}><div className="grow"><div className="bold small">{item.name}</div><div className="tiny muted">{item.date}</div></div><Button size="sm" variant="danger" onClick={() => deleteHoliday(item.id)}>Delete</Button></div>)}</div>
+        </Loadable>
+      </Card>
+
+      <Card title="Audit log">
+        <Loadable {...audit}>
+          <div className="list">{(audit.data || []).map((item) => <div className="list-item" key={item.id}><div className="grow"><div className="bold small">{item.action}</div><div className="tiny muted">{item.actor || 'System'} · {item.entity_type} · {item.created_at}</div></div></div>)}</div>
+        </Loadable>
+      </Card>
+
+      <Modal open={officeModal} onClose={() => setOfficeModal(false)} title="Add office">
+        <form className="stack" onSubmit={saveOffice}>
+          {error && <Alert tone="danger">{error}</Alert>}
+          <Field label="Office name"><input className="input" value={office.name} onChange={(e) => setOffice((old) => ({ ...old, name: e.target.value }))} required /></Field>
+          <Field label="Address"><input className="input" value={office.address} onChange={(e) => setOffice((old) => ({ ...old, address: e.target.value }))} /></Field>
+          <div className="grid-two">
+            <Field label="Latitude"><input className="input" type="number" step="any" value={office.latitude} onChange={(e) => setOffice((old) => ({ ...old, latitude: e.target.value }))} required /></Field>
+            <Field label="Longitude"><input className="input" type="number" step="any" value={office.longitude} onChange={(e) => setOffice((old) => ({ ...old, longitude: e.target.value }))} required /></Field>
+          </div>
+          <Field label="Check-in radius (metres)"><input className="input" type="number" min="20" max="5000" value={office.radius_m} onChange={(e) => setOffice((old) => ({ ...old, radius_m: e.target.value }))} /></Field>
+          <Button type="button" variant="secondary" onClick={useLocation} loading={geo.status === 'locating'}><MapPin size={18} /> Use my current location</Button>
+          {geo.accuracy && <div className="tiny muted">Fix accuracy: {geo.accuracy} m</div>}
+          <Button type="submit" block loading={busy}>Save office</Button>
+        </form>
+      </Modal>
+    </div>
+  )
+}

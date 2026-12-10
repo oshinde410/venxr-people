@@ -1,0 +1,62 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { useAuth } from './auth/AuthContext'
+import Layout from './components/Layout'
+import { Spinner } from './components/ui'
+import Login from './pages/Login'
+import ChangePassword from './pages/ChangePassword'
+import Home from './pages/Home'
+import Attendance from './pages/Attendance'
+import Leave from './pages/Leave'
+import Wfh from './pages/Wfh'
+import Approvals from './pages/Approvals'
+import Team from './pages/Team'
+import People from './pages/People'
+import Profile from './pages/Profile'
+import { PolicyList, PolicyDetail } from './pages/Policies'
+import Badges from './pages/Badges'
+import Expenses from './pages/Expenses'
+import Goals from './pages/Goals'
+import Appraisals from './pages/Appraisals'
+import Notifications from './pages/Notifications'
+import More from './pages/More'
+import Employees from './pages/admin/Employees'
+import LeaveSetup from './pages/admin/LeaveSetup'
+import Settings from './pages/admin/Settings'
+
+function Guard({ allow, children }) {
+  return allow ? children : <Navigate to="/" replace />
+}
+
+export default function App() {
+  const auth = useAuth()
+  if (auth.loading) return <div className="auth-wrap"><Spinner label="Loading Venxr People…" /></div>
+  if (!auth.user) return <Routes><Route path="*" element={<Login />} /></Routes>
+  if (auth.user.must_change_password) return <ChangePassword />
+
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<Home />} />
+        <Route path="attendance" element={<Attendance />} />
+        <Route path="leave" element={<Leave />} />
+        <Route path="wfh" element={<Wfh />} />
+        <Route path="approvals" element={<Guard allow={auth.isManager}><Approvals /></Guard>} />
+        <Route path="team" element={<Guard allow={auth.isManager}><Team /></Guard>} />
+        <Route path="people" element={<People />} />
+        <Route path="people/:id" element={<Profile />} />
+        <Route path="badges" element={<Badges />} />
+        <Route path="expenses" element={<Expenses />} />
+        <Route path="policies" element={<PolicyList />} />
+        <Route path="policies/:id" element={<PolicyDetail />} />
+        <Route path="goals" element={<Goals />} />
+        <Route path="appraisals" element={<Appraisals />} />
+        <Route path="notifications" element={<Notifications />} />
+        <Route path="more" element={<More />} />
+        <Route path="admin/employees" element={<Guard allow={auth.isAdmin}><Employees /></Guard>} />
+        <Route path="admin/leave" element={<Guard allow={auth.isAdmin}><LeaveSetup /></Guard>} />
+        <Route path="admin/settings" element={<Guard allow={auth.isAdmin}><Settings /></Guard>} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  )
+}

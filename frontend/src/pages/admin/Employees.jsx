@@ -1,0 +1,174 @@
+import { useRef, useState } from 'react'
+import { Download, RefreshCw, UserPlus, Upload } from 'lucide-react'
+import { api, downloadFile, errorMessage } from '../../api/client'
+import { useApi } from '../../hooks/useApi'
+import { useToast } from '../../components/Toast'
+import { Alert, Button, Card, Field, Loadable, Modal, PageHead, StatusChip } from '../../components/ui'
+
+const emptyPerson = { email: '', full_name: '', role: 'EMPLOYEE', designation: '', department_id: '', manager_id: '', joining_date: '', phone: '' }
+
+export default function Employees() {
+  const toast = useToast()
+  const people = useApi('/employees', { params: { include_inactive: true } })
+  const departments = useApi('/departments')
+  const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState(null)
+  const [departmentModal, setDepartmentModal] = useState(false)
+  const [departmentName, setDepartmentName] = useState('')
+  const [form, setForm] = useState(emptyPerson)
+  const [created, setCreated] = useState(null)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const importRef = useRef(null)
+  const set = (key) => (event) => setForm((old) => ({ ...old, [key]: event.target.value }))
+
+  const reload = () => { people.reload(); departments.reload() }
+  const openCreate = () => { setForm(emptyPerson); setCreated(null); setError(null); setCreating(true) }
+  const openEdit = (person) => {
+    setForm({
+      full_name: person.full_name || '', role: person.role, designation: person.designation || '',
+      department_id: person.department_id || '', manager_id: person.manager_id || '',
+      joining_date: person.joining_date || '', phone: person.phone || '', is_active: person.is_active,
+    })
+    setError(null)
+    setEditing(person)
+  }
+
+  const submitCreate = async (event) => {
+    event.preventDefault()
+    setBusy(true); setError(null)
+    try {
+      const body = { ...form, department_id: form.department_id ? Number(form.department_id) : null,
+        manager_id: form.manager_id ? Number(form.manager_id) : null,
+        designation: form.designation || null, joining_date: form.joining_date || null, phone: form.phone || null }
+      const { data } = await api.post('/employees', body)
+      setCreated(data)
+      toast('Employee created')
+      reload()
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
+  const submitEdit = async (event) => {
+    event.preventDefault()
+    setBusy(true); setError(null)
+    try {
+      const body = { ...form,
+        department_id: form.department_id === '' ? null : Number(form.department_id),
+        manager_id: form.manager_id === '' ? null : Number(form.manager_id),
+        designation: form.designation || null, joining_date: form.joining_date || null, phone: form.phone || null }
+      await api.put(`/employees/${editing.id}`, body)
+      toast('Employee updated')
+      setEditing(null)
+      reload()
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
+  const resetPassword = async (person) => {
+    try {
+      const { data } = await api.post(`/employees/${person.id}/reset-password`)
+      setCreated({ ...data, email: person.email })
+      setEditing(null)
+    } catch (e) { toast(errorMessage(e), 'error') }
+  }
+
+  const importCsv = async (event) => {
+    const file = event.target.files[0]
+    if (!file) return
+    const fd = new FormData(); fd.append('file', file)
+    setBusy(true); setError(null)
+    try {
+      const { data } = await api.post('/employees/import', fd)
+      toast(`${data.created} created, ${data.updated} updated, ${data.errors} errors`)
+      setCreated({ import: true, rows: data.rows })
+      reload()
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false); event.target.value = '' }
+  }
+
+  const saveDepartment = async () => {
+    setBusy(true); setError(null)
+    try { await api.post('/departments', { name: departmentName }); setDepartmentName(''); departments.reload(); toast('Department added') }
+    catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="stack">
+      <PageHead title="Employees" subtitle="Create people, maintain reporting lines and manage access.">
+        <Button variant="secondary" onClick={() => downloadFile('/employees/import/template', null, 'employees_template.csv')}><Download size={18} /> CSV template</Button>
+        <input ref={importRef} type="file" accept=".csv,text/csv" hidden onChange={importCsv} />
+        <Button variant="secondary" onClick={() => importRef.current.click()}><Upload size={18} /> Import CSV</Button>
+        <Button onClick={openCreate}><UserPlus size={18} /> Add employee</Button>
+      </PageHead>
+      {error && <Alert tone="danger">{error}</Alert>}
+      {created?.import && (
+        <Card title="Import results">
+          <div className="list">{created.rows.map((row) => <div className="list-item" key={row.row}>
+            <div className="grow"><div className="bold small">{row.email}</div>{row.message && <div className="tiny muted">{row.message}</div>}</div>
+            <StatusChip status={row.status === 'error' ? 'REJECTED' : row.status === 'created' ? 'APPROVED' : 'COMPLETED'} />
+            {row.temporary_password && <code>{row.temporary_password}</code>}
+          </div>)}</div>
+        </Card>
+      )}
+      <div className="grid-two">
+        <Card title="People">
+          <Loadable {...people}>
+            <div className="list">
+              {(people.data || []).map((person) => (
+                <button type="button" key={person.id} className="list-item list-item-link" onClick={() => openEdit(person)}
+                        style={{ width: '100%', border: 'none', background: 'none', textAlign: 'left', cursor: 'pointer' }}>
+                  <div className="grow"><div className="bold">{person.full_name}</div><div className="tiny muted">{person.email} · {person.role}</div></div>
+                  <StatusChip status={person.is_active ? 'APPROVED' : 'CANCELLED'} />
+                </button>
+              ))}
+            </div>
+          </Loadable>
+        </Card>
+        <Card title="Departments" action={<Button size="sm" variant="secondary" onClick={() => setDepartmentModal(true)}>Add</Button>}>
+          <Loadable {...departments}><div className="list">{(departments.data || []).map((dept) =>
+            <div className="list-item" key={dept.id}><div className="grow bold">{dept.name}</div><span className="tiny muted">{dept.headcount} people</span></div>)}</div></Loadable>
+        </Card>
+      </div>
+
+      <Modal open={creating} onClose={() => setCreating(false)} title="Add employee">
+        {created && !created.import ? (
+          <div className="stack"><Alert tone="success">Employee created. Show this temporary password once.</Alert>
+            <Card><div className="small muted">{created.email}</div><code style={{ fontSize: 18 }}>{created.temporary_password}</code></Card>
+            <Button onClick={() => setCreating(false)}>Done</Button></div>
+        ) : (
+          <form className="stack" onSubmit={submitCreate}>
+            {error && <Alert tone="danger">{error}</Alert>}
+            <Field label="Full name"><input className="input" value={form.full_name} onChange={set('full_name')} required /></Field>
+            <Field label="Work email"><input className="input" type="email" value={form.email} onChange={set('email')} required /></Field>
+            <div className="grid-two">
+              <Field label="Role"><select className="input" value={form.role} onChange={set('role')}><option>EMPLOYEE</option><option>MANAGER</option><option>HR_ADMIN</option><option>SUPER_ADMIN</option></select></Field>
+              <Field label="Designation"><input className="input" value={form.designation} onChange={set('designation')} /></Field>
+              <Field label="Department"><select className="input" value={form.department_id} onChange={set('department_id')}><option value="">No department</option>{(departments.data || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
+              <Field label="Manager"><select className="input" value={form.manager_id} onChange={set('manager_id')}><option value="">No manager</option>{(people.data || []).filter((p) => p.is_active).map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></Field>
+              <Field label="Joining date"><input className="input" type="date" value={form.joining_date} onChange={set('joining_date')} /></Field>
+              <Field label="Phone"><input className="input" value={form.phone} onChange={set('phone')} /></Field>
+            </div>
+            <Button type="submit" block loading={busy}>Create employee</Button>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title={editing?.full_name || 'Edit employee'}>
+        {editing && <form className="stack" onSubmit={submitEdit}>
+          {error && <Alert tone="danger">{error}</Alert>}
+          <Field label="Full name"><input className="input" value={form.full_name} onChange={set('full_name')} required /></Field>
+          <div className="grid-two">
+            <Field label="Role"><select className="input" value={form.role} onChange={set('role')}><option>EMPLOYEE</option><option>MANAGER</option><option>HR_ADMIN</option><option>SUPER_ADMIN</option></select></Field>
+            <Field label="Designation"><input className="input" value={form.designation} onChange={set('designation')} /></Field>
+            <Field label="Department"><select className="input" value={form.department_id || ''} onChange={set('department_id')}><option value="">No department</option>{(departments.data || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
+            <Field label="Manager"><select className="input" value={form.manager_id || ''} onChange={set('manager_id')}><option value="">No manager</option>{(people.data || []).filter((p) => p.id !== editing.id && p.is_active).map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></Field>
+          </div>
+          <Field label="Active"><select className="input" value={String(form.is_active)} onChange={(e) => setForm((old) => ({ ...old, is_active: e.target.value === 'true' }))}><option value="true">Active</option><option value="false">Inactive</option></select></Field>
+          <div className="row wrap"><Button type="submit" loading={busy}>Save changes</Button><Button type="button" variant="secondary" onClick={() => resetPassword(editing)}><RefreshCw size={18} /> Reset password</Button></div>
+        </form>}
+      </Modal>
+
+      <Modal open={departmentModal} onClose={() => setDepartmentModal(false)} title="Add department">
+        <div className="stack"><Field label="Department name"><input className="input" value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} /></Field><Button onClick={saveDepartment} loading={busy} disabled={departmentName.length < 2}>Add department</Button></div>
+      </Modal>
+    </div>
+  )
+}

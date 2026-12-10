@@ -1,0 +1,247 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Building2, Laptop, Loader2, LocateFixed, MapPin, ShieldCheck } from 'lucide-react'
+import { api, errorCode, errorMessage } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import { explainGeoError, useGeolocation } from '../hooks/useGeolocation'
+import { useNow, useOnline } from '../hooks/useApi'
+import { formatMinutes, formatTime, humanMinutes } from '../utils/format'
+import { Alert, Button, Modal } from './ui'
+import { useToast } from './Toast'
+
+/**
+ * The daily check-in / check-out card. Success is only shown after the server confirms;
+ * the live counter is derived from the server's check-in timestamp, so it survives refreshes.
+ */
+export default function AttendanceCard({ onChange, compact = false }) {
+  const { user, setUser } = useAuth()
+  const toast = useToast()
+  const online = useOnline()
+  const geo = useGeolocation()
+  const [today, setToday] = useState(null)
+  const [loadError, setLoadError] = useState(null)
+  const [busy, setBusy] = useState(null)          // 'in' | 'out' | null
+  const [problem, setProblem] = useState(null)    // { message, retry }
+  const [consentOpen, setConsentOpen] = useState(false)
+  const [confirmOut, setConfirmOut] = useState(false)
+  const offsetRef = useRef(0)                     // server clock - device clock (ms)
+  const pendingAction = useRef(null)
+  const now = useNow(1000)
+
+  // Keep the latest callback in a ref so an inline `onChange` prop doesn't re-trigger loading.
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+
+  const apply = useCallback((data) => {
+    offsetRef.current = Date.parse(data.server_time) - Date.now()
+    setToday(data)
+    onChangeRef.current?.(data)
+  }, [])
+
+  const load = useCallback(async () => {
+    try {
+      const { data } = await api.get('/attendance/me/today')
+      apply(data)
+      setLoadError(null)
+    } catch (e) {
+      setLoadError(errorMessage(e))
+    }
+  }, [apply])
+
+  useEffect(() => {
+    load()
+    // Re-sync when the app comes back to the foreground (phones pause timers in the background).
+    const onVisible = () => document.visibilityState === 'visible' && load()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [load])
+
+  const active = today?.active_session
+  const liveMinutes = today
+    ? today.completed_minutes + (active ? Math.floor((now + offsetRef.current - Date.parse(active.check_in_at)) / 60000) : 0)
+    : 0
+
+  const hasConsent = Boolean(user?.location_consent_at || today?.location_consent_given)
+
+  const doCheckIn = async ({ useGps }) => {
+    setProblem(null)
+    if (!online) return setProblem({ message: 'You are offline. Connect to the internet to check in.' })
+    setBusy('in')
+    let position = null
+    try {
+      if (useGps) {
+        try {
+          position = await geo.locate()
+        } catch (e) {
+          setProblem({ message: explainGeoError(e.code), retry: () => doCheckIn({ useGps }) })
+          return
+        }
+      }
+      const { data } = await api.post('/attendance/check-in', { position, location_consent: true })
+      apply(data)
+      const mode = data.active_session?.mode === 'WFH' ? 'working from home' : `at ${data.active_session?.office_name}`
+      toast(`Checked in ${mode} at ${formatTime(data.active_session?.check_in_at)}`)
+    } catch (e) {
+      const code = errorCode(e)
+      const retryable = ['LOW_ACCURACY', 'OUTSIDE_GEOFENCE', 'LOCATION_REQUIRED'].includes(code) || !e.response
+      setProblem({ message: errorMessage(e), retry: retryable ? () => doCheckIn({ useGps: true }) : null })
+      if (code === 'ALREADY_CHECKED_IN') load()
+    } finally {
+      setBusy(null)
+      geo.reset()
+    }
+  }
+
+  const startCheckIn = (opts) => {
+    if (!hasConsent) {
+      pendingAction.current = opts
+      setConsentOpen(true)
+      return
+    }
+    doCheckIn(opts)
+  }
+
+  const giveConsent = async () => {
+    try {
+      const { data } = await api.post('/auth/location-consent')
+      setUser(data)
+      setConsentOpen(false)
+      doCheckIn(pendingAction.current || { useGps: true })
+    } catch (e) {
+      toast(errorMessage(e), 'error')
+    }
+  }
+
+  const doCheckOut = async () => {
+    setConfirmOut(false)
+    setProblem(null)
+    if (!online) return setProblem({ message: 'You are offline. Connect to the internet to check out.' })
+    setBusy('out')
+    let position = null
+    let locationStatus = 'UNAVAILABLE'
+    // Location at check-out is recorded if available, but never blocks checking out.
+    if (active?.mode === 'OFFICE') {
+      try { position = await geo.locate() } catch (e) { locationStatus = e.code === 'DENIED' ? 'DENIED' : 'UNAVAILABLE' }
+    }
+    try {
+      const { data } = await api.post('/attendance/check-out', { position, location_status: locationStatus })
+      apply(data)
+      toast(`Checked out. ${humanMinutes(data.total_minutes)} today.`)
+    } catch (e) {
+      setProblem({ message: errorMessage(e), retry: e.response ? null : doCheckOut })
+      if (errorCode(e)) load()
+    } finally {
+      setBusy(null)
+      geo.reset()
+    }
+  }
+
+  if (loadError && !today) {
+    return <Alert tone="danger" action={<Button size="sm" variant="secondary" onClick={load}>Retry</Button>}>{loadError}</Alert>
+  }
+
+  const onLeaveFullDay = today?.leave && !/half/.test(today.leave)
+
+  return (
+    <section className="punch-card" aria-label="Attendance">
+      <div className="row-between">
+        <span className={`status-pill ${active ? 'live' : ''}`}>
+          {!today ? 'Loading…' : active ? (active.mode === 'WFH' ? 'Working from home' : `In office · ${active.office_name}`)
+            : today.status === 'CHECKED_OUT' ? 'Checked out' : 'Not checked in'}
+        </span>
+        {today?.wfh_approved && !active && <span className="status-pill"><Laptop size={14} /> WFH approved today</span>}
+      </div>
+
+      <div style={{ marginTop: 16 }}>
+        <div className="timer" aria-live="off">{formatMinutes(liveMinutes)}</div>
+        <div className="timer-label">hours : minutes worked today</div>
+      </div>
+
+      {!compact && today && (
+        <div className="punch-meta">
+          <div><span>First in</span><span>{formatTime(today.sessions[0]?.check_in_at)}</span></div>
+          <div><span>Last out</span><span>{active ? '—' : formatTime(today.sessions[today.sessions.length - 1]?.check_out_at)}</span></div>
+          <div><span>Sessions</span><span>{today.sessions.length}</span></div>
+        </div>
+      )}
+
+      {today?.leave && <p className="muted-dark" style={{ marginTop: 12 }}>On approved leave today: {today.leave}</p>}
+
+      {geo.status === 'locating' && (
+        <div className="locating" style={{ marginTop: 16 }} role="status">
+          <Loader2 size={18} className="spinner" /> Getting your location{geo.accuracy ? ` (±${Math.round(geo.accuracy)} m)` : '…'}
+        </div>
+      )}
+
+      {problem && (
+        <div style={{ marginTop: 16 }}>
+          <Alert tone="danger" action={problem.retry && <Button size="sm" variant="secondary" onClick={problem.retry}>Try again</Button>}>
+            {problem.message}
+          </Alert>
+        </div>
+      )}
+
+      {today && (
+        <div className="stack-sm" style={{ marginTop: 24 }}>
+          {active ? (
+            <Button size="lg" block loading={busy === 'out'} disabled={Boolean(busy)} onClick={() => setConfirmOut(true)}>
+              Check out
+            </Button>
+          ) : today.wfh_approved ? (
+            <>
+              <Button size="lg" block loading={busy === 'in'} disabled={Boolean(busy)} onClick={() => startCheckIn({ useGps: false })}>
+                <Laptop size={20} /> Check in (WFH)
+              </Button>
+              <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={() => startCheckIn({ useGps: true })}>
+                <Building2 size={16} /> I'm at the office instead
+              </Button>
+            </>
+          ) : (
+            <Button size="lg" block loading={busy === 'in'} disabled={Boolean(busy) || onLeaveFullDay} onClick={() => startCheckIn({ useGps: true })}>
+              <LocateFixed size={20} /> {today.status === 'CHECKED_OUT' ? 'Check in again' : 'Check in'}
+            </Button>
+          )}
+          {!compact && !active && !today.wfh_approved && (
+            <p className="muted-dark center"><MapPin size={12} style={{ verticalAlign: -1 }} /> You need to be inside the office to check in.
+              Working remotely? <Link to="/wfh" style={{ color: 'var(--sky)' }}>Request WFH</Link></p>
+          )}
+        </div>
+      )}
+
+      {today?.missed_checkouts?.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <Alert tone="warning" action={<Link className="btn btn-sm btn-secondary" to="/attendance#missed">Fix</Link>}>
+            You forgot to check out on {today.missed_checkouts.length === 1 ? 'one day' : `${today.missed_checkouts.length} days`}.
+          </Alert>
+        </div>
+      )}
+
+      <Modal open={consentOpen} onClose={() => setConsentOpen(false)} title="Location for attendance">
+        <div className="stack">
+          <div className="row" style={{ alignItems: 'flex-start' }}>
+            <ShieldCheck size={28} color="var(--navy)" style={{ flexShrink: 0 }} />
+            <p>Venxr People checks that you are inside the office when you check in. To do that it needs your phone's location.</p>
+          </div>
+          <ul className="small" style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
+            <li><strong>Only at check-in and check-out.</strong> Location is read once when you tap the button. There is no background tracking.</li>
+            <li><strong>Not shared with colleagues.</strong> Your manager and HR see your attendance status and times, and your distance from the office, not a map of where you were.</li>
+            <li><strong>Not stored for WFH days.</strong> On approved WFH you can check in without sharing location.</li>
+            <li><strong>Used only for attendance</strong> and kept inside Venxr. You can withdraw consent from your profile; you then won't be able to check in at the office.</li>
+          </ul>
+          <Button size="lg" block onClick={giveConsent}>I agree — continue</Button>
+          <Button variant="ghost" onClick={() => setConsentOpen(false)}>Not now</Button>
+        </div>
+      </Modal>
+
+      <Modal open={confirmOut} onClose={() => setConfirmOut(false)} title="Check out now?">
+        <div className="stack">
+          <p>You have worked <strong>{humanMinutes(liveMinutes)}</strong> today. You can check out from anywhere.</p>
+          <div className="row">
+            <Button variant="secondary" className="grow" onClick={() => setConfirmOut(false)}>Cancel</Button>
+            <Button className="grow" onClick={doCheckOut}>Check out</Button>
+          </div>
+        </div>
+      </Modal>
+    </section>
+  )
+}
