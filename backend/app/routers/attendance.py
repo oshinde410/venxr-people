@@ -1,0 +1,374 @@
+"""GPS attendance endpoints (module M1)."""
+import csv
+import io
+from datetime import date, datetime, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.deps import get_current_user, require_manager_or_admin
+from app.enums import AttendanceMode, ClosedBy, RequestStatus, SessionStatus
+from app.models import AttendanceSession, LeaveRequest, RegularisationRequest, User, WfhDate, WfhRequest
+from app.schemas.attendance import (
+    CheckInIn, CheckOutIn, DaySummary, DecisionIn, RegularisationIn, RegularisationOut, SessionOut,
+    TeamDayOut, TeamRow, TodayOut,
+)
+from app.schemas.common import UserBrief
+from app.services import clock, hierarchy
+from app.services.approvals import restrict_to_approvable
+from app.services.attendance import (
+    MAX_REGULARISED_SESSION, AttendanceError, Position, check_in, check_out, close_stale_sessions,
+    day_summary, session_minutes,
+)
+from app.services.calendar import approved_leave_on, has_approved_wfh
+from app.services.notify import audit, notify, notify_approvers
+
+router = APIRouter(prefix="/api/attendance", tags=["attendance"])
+MAX_RANGE_DAYS = 93
+
+
+def _leave_label(leave: LeaveRequest | None) -> str | None:
+    if leave is None:
+        return None
+    if leave.half_day:
+        half = "first half" if leave.half_day_session == "FIRST_HALF" else "second half"
+        return f"{leave.leave_type.name} ({half})"
+    return leave.leave_type.name
+
+
+def _today_payload(db: Session, user: User) -> TodayOut:
+    now = clock.now_utc()
+    today = clock.today_local(db)
+    close_stale_sessions(db, user.id, today)
+    summary = day_summary(db, user.id, today)
+    active = summary["active"]
+    missed = db.scalars(select(AttendanceSession).where(
+        AttendanceSession.user_id == user.id, AttendanceSession.status == SessionStatus.MISSED_CHECKOUT,
+        AttendanceSession.work_date >= today - timedelta(days=30),
+        ~AttendanceSession.id.in_(select(RegularisationRequest.session_id).where(
+            RegularisationRequest.session_id.is_not(None),
+            RegularisationRequest.status.in_([RequestStatus.PENDING, RequestStatus.APPROVED]))),
+    ).order_by(AttendanceSession.work_date.desc()))
+    if active:
+        state = "CHECKED_IN"
+    elif summary["sessions"]:
+        state = "CHECKED_OUT"
+    else:
+        state = "NOT_CHECKED_IN"
+    db.commit()
+    return TodayOut(
+        date=today, server_time=now, status=state,
+        active_session=SessionOut.of(active, session_minutes(active, now)) if active else None,
+        completed_minutes=summary["completed_minutes"], total_minutes=summary["total_minutes"],
+        sessions=[SessionOut.of(s, session_minutes(s, now)) for s in summary["sessions"]],
+        wfh_approved=has_approved_wfh(db, user.id, today),
+        leave=_leave_label(approved_leave_on(db, user.id, today)),
+        missed_checkouts=[SessionOut.of(s, 0) for s in missed],
+        location_consent_given=user.location_consent_at is not None,
+    )
+
+
+@router.post("/check-in", response_model=TodayOut)
+def do_check_in(body: CheckInIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not body.location_consent:
+        raise AttendanceError(status.HTTP_400_BAD_REQUEST, "CONSENT_REQUIRED",
+                              "Please agree to share your location for check-in.")
+    if user.location_consent_at is None:
+        user.location_consent_at = clock.now_utc()
+        audit(db, user, "attendance.location_consent", "user", user.id)
+    position = Position(body.position.latitude, body.position.longitude, body.position.accuracy_m) \
+        if body.position else None
+    session = check_in(db, user, position)
+    audit(db, user, "attendance.check_in", "attendance_session", session.id,
+          {"mode": session.mode, "office_id": session.office_id, "distance_m": session.check_in_distance_m})
+    db.commit()
+    return _today_payload(db, user)
+
+
+@router.post("/check-out", response_model=TodayOut)
+def do_check_out(body: CheckOutIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    position = Position(body.position.latitude, body.position.longitude, body.position.accuracy_m) \
+        if body.position else None
+    try:
+        session = check_out(db, user, position, body.location_status)
+    except AttendanceError:
+        db.commit()  # keep any stale-session closure even though check-out itself failed
+        raise
+    audit(db, user, "attendance.check_out", "attendance_session", session.id,
+          {"location": session.check_out_location_status})
+    db.commit()
+    return _today_payload(db, user)
+
+
+@router.get("/me/today", response_model=TodayOut)
+def my_today(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _today_payload(db, user)
+
+
+def _validate_range(start: date | None, end: date | None, today: date, default_days: int = 30) -> tuple[date, date]:
+    end = end or today
+    start = start or end - timedelta(days=default_days - 1)
+    if start > end:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Start date must be before end date")
+    if (end - start).days >= MAX_RANGE_DAYS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Choose a range of at most {MAX_RANGE_DAYS} days")
+    return start, end
+
+
+def _history(db: Session, user_id: int, start: date, end: date) -> list[DaySummary]:
+    now = clock.now_utc()
+    sessions = db.scalars(select(AttendanceSession).where(
+        AttendanceSession.user_id == user_id, AttendanceSession.work_date.between(start, end)
+    ).order_by(AttendanceSession.work_date.desc(), AttendanceSession.check_in_at))
+    by_day: dict[date, list[AttendanceSession]] = {}
+    for s in sessions:
+        by_day.setdefault(s.work_date, []).append(s)
+    result = []
+    for day, items in by_day.items():
+        outs = [s.check_out_at for s in items if s.check_out_at]
+        result.append(DaySummary(
+            date=day, minutes=sum(session_minutes(s, now) for s in items),
+            first_in=min(s.check_in_at for s in items), last_out=max(outs) if outs else None,
+            modes=sorted({s.mode for s in items}),
+            has_missed_checkout=any(s.status == SessionStatus.MISSED_CHECKOUT for s in items),
+            sessions=[SessionOut.of(s, session_minutes(s, now)) for s in items],
+        ))
+    return result
+
+
+@router.get("/me/history", response_model=list[DaySummary])
+def my_history(start: date | None = None, end: date | None = None,
+               user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    start, end = _validate_range(start, end, clock.today_local(db))
+    return _history(db, user.id, start, end)
+
+
+@router.get("/users/{user_id}/history", response_model=list[DaySummary])
+def user_history(user_id: int, start: date | None = None, end: date | None = None,
+                 actor: User = Depends(require_manager_or_admin), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if target is None or not hierarchy.can_view_user(db, actor, target):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found in your team")
+    start, end = _validate_range(start, end, clock.today_local(db))
+    return _history(db, target.id, start, end)
+
+
+def _team_users(db: Session, actor: User, department_id: int | None) -> list[User]:
+    visible = hierarchy.visible_user_ids(db, actor)
+    query = select(User).where(User.is_active.is_(True)).order_by(User.full_name)
+    if visible is not None:
+        if not visible:
+            return []
+        query = query.where(User.id.in_(visible))
+    if department_id:
+        query = query.where(User.department_id == department_id)
+    return list(db.scalars(query))
+
+
+@router.get("/team", response_model=TeamDayOut)
+def team_day(day: date | None = Query(default=None, alias="date"), department_id: int | None = None,
+             actor: User = Depends(require_manager_or_admin), db: Session = Depends(get_db)):
+    """Who is in, WFH, on leave or absent on a given day. Never returns coordinates."""
+    now = clock.now_utc()
+    day = day or clock.today_local(db)
+    users = _team_users(db, actor, department_id)
+    ids = [u.id for u in users]
+
+    sessions: dict[int, list[AttendanceSession]] = {}
+    leaves: dict[int, LeaveRequest] = {}
+    wfh_ids: set[int] = set()
+    if ids:
+        for s in db.scalars(select(AttendanceSession).where(
+                AttendanceSession.user_id.in_(ids), AttendanceSession.work_date == day)
+                .order_by(AttendanceSession.check_in_at)):
+            sessions.setdefault(s.user_id, []).append(s)
+        for lr in db.scalars(select(LeaveRequest).where(
+                LeaveRequest.user_id.in_(ids), LeaveRequest.status == RequestStatus.APPROVED,
+                LeaveRequest.start_date <= day, LeaveRequest.end_date >= day)):
+            if lr.user_id not in leaves or not lr.half_day:
+                leaves[lr.user_id] = lr
+        wfh_ids = set(db.scalars(select(WfhDate.user_id).join(WfhRequest, WfhRequest.id == WfhDate.request_id)
+                                 .where(WfhDate.user_id.in_(ids), WfhDate.date == day,
+                                        WfhRequest.status == RequestStatus.APPROVED)))
+
+    rows, counts = [], {}
+    for u in users:
+        items = sessions.get(u.id, [])
+        leave = leaves.get(u.id)
+        active = next((s for s in items if s.status == SessionStatus.ACTIVE), None)
+        if active:
+            state = "IN_OFFICE" if active.mode == AttendanceMode.OFFICE else "WFH"
+        elif any(s.status == SessionStatus.COMPLETED for s in items):
+            state = "CHECKED_OUT"
+        elif items:
+            state = "MISSED_CHECKOUT"
+        elif leave and not leave.half_day:
+            state = "ON_LEAVE"
+        elif u.id in wfh_ids:
+            state = "WFH_NOT_CHECKED_IN"
+        else:
+            state = "NOT_CHECKED_IN"
+        counts[state] = counts.get(state, 0) + 1
+        outs = [s.check_out_at for s in items if s.check_out_at]
+        latest = items[-1] if items else None
+        rows.append(TeamRow(
+            user=UserBrief.of(u), status=state, mode=latest.mode if latest else None,
+            office_name=latest.office.name if latest and latest.office else None,
+            first_in=items[0].check_in_at if items else None, last_out=max(outs) if outs and not active else None,
+            minutes=sum(session_minutes(s, now) for s in items),
+            leave=_leave_label(leave), wfh_approved=u.id in wfh_ids,
+        ))
+    return TeamDayOut(date=day, server_time=now, counts=counts, rows=rows)
+
+
+@router.get("/export")
+def export_csv(start: date | None = None, end: date | None = None, department_id: int | None = None,
+               actor: User = Depends(require_manager_or_admin), db: Session = Depends(get_db)):
+    """One row per session for the actor's permitted team. Times in company timezone."""
+    tz = clock.company_tz(db)
+    now = clock.now_utc()
+    start, end = _validate_range(start, end, clock.today_local(db))
+    users = {u.id: u for u in _team_users(db, actor, department_id)}
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["date", "employee", "email", "department", "manager", "mode", "office",
+                     "check_in", "check_out", "minutes", "hours_minutes", "status", "closed_by"])
+    if users:
+        rows = db.scalars(select(AttendanceSession).where(
+            AttendanceSession.user_id.in_(list(users)), AttendanceSession.work_date.between(start, end))
+            .order_by(AttendanceSession.work_date, AttendanceSession.user_id, AttendanceSession.check_in_at))
+        for s in rows:
+            u = users[s.user_id]
+            minutes = session_minutes(s, now)
+            writer.writerow([
+                s.work_date.isoformat(), u.full_name, u.email, u.department.name if u.department else "",
+                u.manager.full_name if u.manager else "", s.mode, s.office.name if s.office else "",
+                s.check_in_at.astimezone(tz).strftime("%Y-%m-%d %H:%M"),
+                s.check_out_at.astimezone(tz).strftime("%Y-%m-%d %H:%M") if s.check_out_at else "",
+                minutes, f"{minutes // 60:02d}:{minutes % 60:02d}", s.status, s.closed_by or "",
+            ])
+    filename = f"attendance_{start.isoformat()}_{end.isoformat()}.csv"
+    return Response(buffer.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+# ---------- Missed-punch regularisation ----------
+
+@router.post("/regularisations", response_model=RegularisationOut, status_code=201)
+def request_regularisation(body: RegularisationIn, user: User = Depends(get_current_user),
+                           db: Session = Depends(get_db)):
+    tz = clock.company_tz(db)
+    now = clock.now_utc()
+    today = clock.today_local(db)
+    close_stale_sessions(db, user.id, today)
+
+    if body.requested_check_out > now:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Check-out time cannot be in the future")
+
+    if body.session_id is not None:
+        session = db.get(AttendanceSession, body.session_id)
+        if session is None or session.user_id != user.id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Attendance session not found")
+        if session.status != SessionStatus.MISSED_CHECKOUT:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only a missed check-out can be regularised")
+        check_in_at, work_date = session.check_in_at, session.work_date
+    else:
+        check_in_at, work_date = body.requested_check_in, body.work_date
+        if work_date > today:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot regularise a future date")
+        if clock.local_date(check_in_at, tz) != work_date:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Check-in time must be on the selected date")
+        if db.scalar(select(AttendanceSession.id).where(AttendanceSession.user_id == user.id,
+                                                        AttendanceSession.work_date == work_date)):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                                "You already have attendance on this date; regularise that session instead")
+
+    if body.requested_check_out <= check_in_at:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Check-out must be after check-in")
+    if body.requested_check_out - check_in_at > MAX_REGULARISED_SESSION:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A session cannot be longer than 16 hours")
+    if db.scalar(select(RegularisationRequest.id).where(
+            RegularisationRequest.user_id == user.id, RegularisationRequest.work_date == work_date,
+            RegularisationRequest.status == RequestStatus.PENDING)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "You already have a pending request for this date")
+
+    request = RegularisationRequest(
+        user_id=user.id, session_id=body.session_id, work_date=work_date, requested_check_in=check_in_at,
+        requested_check_out=body.requested_check_out, reason=body.reason.strip())
+    db.add(request)
+    db.flush()
+    notify_approvers(db, user, "Attendance regularisation request",
+                     f"{user.full_name} asked to fix attendance for {work_date:%d %b}.", "/approvals")
+    audit(db, user, "attendance.regularisation_requested", "regularisation_request", request.id)
+    db.commit()
+    return RegularisationOut.of(request)
+
+
+@router.get("/regularisations/me", response_model=list[RegularisationOut])
+def my_regularisations(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(RegularisationRequest).where(RegularisationRequest.user_id == user.id)
+                      .order_by(RegularisationRequest.id.desc()).limit(50))
+    return [RegularisationOut.of(r) for r in rows]
+
+
+@router.get("/regularisations/pending", response_model=list[RegularisationOut])
+def pending_regularisations(actor: User = Depends(require_manager_or_admin), db: Session = Depends(get_db)):
+    query = select(RegularisationRequest).where(RegularisationRequest.status == RequestStatus.PENDING) \
+        .order_by(RegularisationRequest.created_at)
+    query, direct = restrict_to_approvable(db, actor, query, RegularisationRequest.user_id)
+    return [RegularisationOut.of(r, r.user_id in direct) for r in db.scalars(query)]
+
+
+def _decide_regularisation(db: Session, actor: User, request_id: int, approve: bool, comment: str | None):
+    request = db.get(RegularisationRequest, request_id)
+    if request is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Request not found")
+    hierarchy.ensure_can_approve(db, actor, request.user)
+    if request.status != RequestStatus.PENDING:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"This request is already {request.status.lower()}")
+    if not approve and not (comment or "").strip():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Please give a reason for rejecting")
+
+    if approve:
+        if request.session_id:
+            session = db.get(AttendanceSession, request.session_id)
+            if session is None or session.status != SessionStatus.MISSED_CHECKOUT:
+                raise HTTPException(status.HTTP_409_CONFLICT, "This session has changed; ask for a new request")
+            session.check_out_at = request.requested_check_out
+            session.status = SessionStatus.COMPLETED
+            session.closed_by = ClosedBy.REGULARISATION
+        else:
+            session = AttendanceSession(
+                user_id=request.user_id, work_date=request.work_date, mode=AttendanceMode.OFFICE,
+                status=SessionStatus.COMPLETED, check_in_at=request.requested_check_in,
+                check_out_at=request.requested_check_out, closed_by=ClosedBy.REGULARISATION)
+            db.add(session)
+            db.flush()
+            request.session_id = session.id
+
+    request.status = RequestStatus.APPROVED if approve else RequestStatus.REJECTED
+    request.approver_id = actor.id
+    request.decision_comment = (comment or "").strip() or None
+    request.decided_at = clock.now_utc()
+    verb = "approved" if approve else "rejected"
+    notify(db, request.user_id, f"Attendance fix {verb}",
+           f"{actor.full_name} {verb} your request for {request.work_date:%d %b}."
+           + (f" Comment: {request.decision_comment}" if request.decision_comment else ""), "/attendance")
+    audit(db, actor, f"attendance.regularisation_{verb}", "regularisation_request", request.id)
+    db.commit()
+    return RegularisationOut.of(request)
+
+
+@router.post("/regularisations/{request_id}/approve", response_model=RegularisationOut)
+def approve_regularisation(request_id: int, body: DecisionIn, actor: User = Depends(require_manager_or_admin),
+                           db: Session = Depends(get_db)):
+    return _decide_regularisation(db, actor, request_id, True, body.comment)
+
+
+@router.post("/regularisations/{request_id}/reject", response_model=RegularisationOut)
+def reject_regularisation(request_id: int, body: DecisionIn, actor: User = Depends(require_manager_or_admin),
+                          db: Session = Depends(get_db)):
+    return _decide_regularisation(db, actor, request_id, False, body.comment)

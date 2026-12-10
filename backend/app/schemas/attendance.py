@@ -1,0 +1,144 @@
+import math
+from datetime import date, datetime
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.enums import AttendanceMode, CheckoutLocationStatus, SessionStatus
+from app.schemas.common import UserBrief
+
+
+class PositionIn(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    accuracy_m: float | None = Field(default=None, ge=0, le=100_000)
+
+    @field_validator("latitude", "longitude", "accuracy_m")
+    @classmethod
+    def finite(cls, value):
+        if value is not None and not math.isfinite(value):
+            raise ValueError("must be a finite number")
+        return value
+
+
+class CheckInIn(BaseModel):
+    position: PositionIn | None = None
+    location_consent: bool = Field(description="User explicitly agreed to share location for this punch")
+
+
+class CheckOutIn(BaseModel):
+    position: PositionIn | None = None
+    # Why there is no position, if there isn't one (permission denied / unavailable).
+    location_status: CheckoutLocationStatus = CheckoutLocationStatus.UNAVAILABLE
+
+
+class SessionOut(BaseModel):
+    """An attendance session as shown to its owner. Raw coordinates are never returned."""
+
+    id: int
+    work_date: date
+    mode: AttendanceMode
+    status: SessionStatus
+    office_name: str | None
+    check_in_at: datetime
+    check_out_at: datetime | None
+    distance_m: float | None
+    checkout_location: CheckoutLocationStatus | None
+    minutes: int
+
+    @classmethod
+    def of(cls, s, minutes: int) -> "SessionOut":
+        return cls(id=s.id, work_date=s.work_date, mode=s.mode, status=s.status,
+                   office_name=s.office.name if s.office else None, check_in_at=s.check_in_at,
+                   check_out_at=s.check_out_at, distance_m=s.check_in_distance_m,
+                   checkout_location=s.check_out_location_status, minutes=minutes)
+
+
+class TodayOut(BaseModel):
+    date: date
+    server_time: datetime
+    status: str                     # NOT_CHECKED_IN | CHECKED_IN | CHECKED_OUT
+    active_session: SessionOut | None
+    completed_minutes: int          # minutes from sessions already closed today
+    total_minutes: int              # completed + running session, as of server_time
+    sessions: list[SessionOut]
+    wfh_approved: bool
+    leave: str | None               # e.g. "Casual Leave (first half)" if on approved leave
+    missed_checkouts: list[SessionOut]  # earlier sessions awaiting regularisation
+    location_consent_given: bool
+
+
+class DaySummary(BaseModel):
+    date: date
+    minutes: int
+    first_in: datetime | None
+    last_out: datetime | None
+    modes: list[AttendanceMode]
+    has_missed_checkout: bool
+    sessions: list[SessionOut]
+
+
+class TeamRow(BaseModel):
+    user: UserBrief
+    status: str   # IN_OFFICE | WFH | CHECKED_OUT | NOT_CHECKED_IN | ON_LEAVE | WFH_NOT_CHECKED_IN | MISSED_CHECKOUT
+    mode: AttendanceMode | None
+    office_name: str | None
+    first_in: datetime | None
+    last_out: datetime | None
+    minutes: int
+    leave: str | None
+    wfh_approved: bool
+
+
+class TeamDayOut(BaseModel):
+    date: date
+    server_time: datetime
+    counts: dict[str, int]
+    rows: list[TeamRow]
+
+
+class RegularisationIn(BaseModel):
+    session_id: int | None = None       # fix a missed check-out of this session
+    work_date: date | None = None       # or: add a whole missing day (no session at all)
+    mode: AttendanceMode = AttendanceMode.OFFICE
+    requested_check_in: datetime | None = None
+    requested_check_out: datetime
+    reason: str = Field(min_length=5, max_length=1000)
+
+    @model_validator(mode="after")
+    def check_target(self):
+        if (self.session_id is None) == (self.work_date is None):
+            raise ValueError("Provide either session_id or work_date")
+        if self.session_id is None and self.requested_check_in is None:
+            raise ValueError("requested_check_in is required when adding a missing day")
+        for value in (self.requested_check_in, self.requested_check_out):
+            if value is not None and value.tzinfo is None:
+                raise ValueError("Times must include a timezone offset")
+        return self
+
+
+class RegularisationOut(BaseModel):
+    id: int
+    user: UserBrief
+    session_id: int | None
+    work_date: date
+    requested_check_in: datetime
+    requested_check_out: datetime
+    reason: str
+    status: str
+    approver: UserBrief | None
+    decision_comment: str | None
+    decided_at: datetime | None
+    created_at: datetime
+    is_direct_report: bool | None = None
+
+    @classmethod
+    def of(cls, r, is_direct: bool | None = None) -> "RegularisationOut":
+        return cls(id=r.id, user=UserBrief.of(r.user), session_id=r.session_id, work_date=r.work_date,
+                   requested_check_in=r.requested_check_in, requested_check_out=r.requested_check_out,
+                   reason=r.reason, status=r.status, approver=UserBrief.of(r.approver),
+                   decision_comment=r.decision_comment, decided_at=r.decided_at, created_at=r.created_at,
+                   is_direct_report=is_direct)
+
+
+class DecisionIn(BaseModel):
+    comment: str | None = Field(default=None, max_length=1000)
