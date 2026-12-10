@@ -14,4 +14,4 @@ COPY backend/ ./backend/
 COPY --from=frontend /app/backend/static ./backend/static
 WORKDIR /app/backend
 EXPOSE 10000
-CMD ["sh", "-c", "python -m alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"]
+CMD ["sh", "-c", "python -m alembic upgrade head && if [ \"${DEMO_MODE:-false}\" = \"true\" ]; then python -m scripts.seed_demo; fi && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"]

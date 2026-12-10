@@ -15,9 +15,10 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 import app.models  # noqa: F401
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.database import SessionLocal
 from app.enums import (
     AttendanceMode, BadgeAwardStatus, ClosedBy, ExpenseStatus, RequestStatus, Role, SessionStatus,
@@ -45,6 +46,26 @@ PEOPLE = [
     ("sales1", "Sara Seller", Role.EMPLOYEE, "Account Executive (demo)", "Sales", "sales_head"),
     ("sales2", "Rohan Rep", Role.EMPLOYEE, "Account Executive (demo)", "Sales", "sales_head"),
 ]
+
+
+def demo_password(settings: Settings) -> str:
+    if settings.is_production:
+        if not settings.demo_mode:
+            sys.exit("Refusing to load demo data in production unless DEMO_MODE=true.")
+        if len(settings.demo_password) < 12:
+            sys.exit("Set DEMO_PASSWORD to at least 12 characters before enabling production demo mode.")
+        return settings.demo_password
+    return settings.demo_password or DEMO_PASSWORD
+
+
+def demo_seed_exists(db: Session) -> bool:
+    demo_emails = {f"{key.replace('_', '.')}@example.com" for key, *_ in PEOPLE}
+    existing_emails = set(db.scalars(select(User.email)))
+    if demo_emails.issubset(existing_emails):
+        return True
+    if existing_emails:
+        sys.exit("Refusing to load demo data into a non-empty database. Use a fresh demo-only database.")
+    return False
 
 
 def tiny_pdf(title: str, lines: list[str]) -> bytes:
@@ -90,20 +111,21 @@ def main() -> None:
     parser.add_argument("--radius", type=int, default=150, help="Demo geofence radius in metres")
     args = parser.parse_args()
 
-    if get_settings().is_production:
-        sys.exit("Refusing to load demo data in production.")
+    settings = get_settings()
+    password = demo_password(settings)
 
     from alembic import command
     from alembic.config import Config
     command.upgrade(Config(str(Path(__file__).resolve().parent.parent / "alembic.ini")), "head")
     with SessionLocal() as db:
-        if db.scalar(select(User).where(User.email == "admin@example.com")):
-            sys.exit("Demo data already loaded. Delete venxr_dev.db to start over.")
+        if demo_seed_exists(db):
+            print("Demo data is already present; skipping seed.")
+            return
 
         ensure_defaults(db)
         today = clock.today_local(db)
         tz = clock.company_tz(db)
-        password_hash = hash_password(DEMO_PASSWORD)
+        password_hash = hash_password(password)
 
         departments: dict[str, Department] = {}
         users: dict[str, User] = {}
@@ -191,7 +213,9 @@ def main() -> None:
                     created_by_id=users["dev1"].id))
         db.commit()
 
-    print("Demo data loaded. Log in with any of these (password: %s):" % DEMO_PASSWORD)
+    print("Demo data loaded. All listed accounts use the configured demo password.")
+    if not settings.is_production:
+        print(f"Local demo password: {password}")
     for key, name, role, *_ in PEOPLE:
         print(f"  {key.replace('_', '.')}@example.com  {role:<12} {name}")
     print(f"Demo office at ({args.lat}, {args.lng}) radius {args.radius} m - change it in Settings > Offices.")

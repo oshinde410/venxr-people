@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     jwt_expire_hours: int = 12
     allowed_email_domain: str = ""
     cors_origins: str = "http://localhost:5173"
+    demo_mode: bool = False
+    demo_password: str = ""
 
     # Upload limits
     max_receipt_bytes: int = 5 * 1024 * 1024

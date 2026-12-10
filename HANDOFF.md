@@ -11,13 +11,13 @@ The source of truth for requirements is the assignment PDF `Venxr_Internship_Ass
 
 | Area | State |
 |---|---|
-| Backend (FastAPI), all modules M0–M9 | **Done, committed, 97 tests passing** on SQLite *and* real PostgreSQL |
+| Backend (FastAPI), all modules M0–M9 | **Done**; 97 earlier tests passed on SQLite and PostgreSQL; current full suite passes on SQLite |
 | Alembic migration | **Done**; upgrade/downgrade/`alembic check` verified on PostgreSQL and SQLite |
 | Setup scripts (bootstrap, CSV import, demo seed) | **Done**, smoke-tested |
 | Frontend (React/Vite PWA) | **Complete, committed and built**; role/admin UI and local demo flows smoke-tested |
 | Docs (README, architecture, API, guides) | **Written and committed** |
 | Deployment config | **Dockerfile, `.dockerignore` and Render staging blueprint written**; image not built here (Docker unavailable) |
-| Deployment | **Not deployed**; repository has no configured remote and no hosting account was accessed |
+| Deployment | User attempted Render deployment; the last reported startup failure was an unresolved Postgres hostname before Uvicorn started |
 | Real-phone GPS testing | **Not done**; user has a real Android/iPhone available to run the checklist after HTTPS deploy |
 
 Git: repo was created inside `venxr/` (the parent `C:\` is also a git repo — never commit there). Branch `main`.
@@ -82,7 +82,7 @@ app/routers/             auth, employees, organisation, admin (offices/settings/
 alembic/                 env.py + versions/117107b95253_initial_schema.py
 scripts/bootstrap.py     prod first run: python -m scripts.bootstrap --email X --name "Y" (prints temp password)
 scripts/import_employees.py  python -m scripts.import_employees people.csv --as admin@x --passwords-out pw.csv
-scripts/seed_demo.py     LOCAL ONLY demo data (example.com users, password Demo@12345); --lat --lng --radius for your desk
+scripts/seed_demo.py     fictional demo data; production requires DEMO_MODE=true and DEMO_PASSWORD; skips a complete seed on restart
 tests/                   conftest (frozen clock, org fixture), test_geofence, test_auth, test_attendance,
                          test_leave_wfh, test_modules, test_migrations
 requirements.txt / requirements-dev.txt / pytest.ini / .env.example
@@ -108,15 +108,18 @@ src/utils/               date/time/money/status formatters and focused unit test
 
 The local implementation is built and its demo flows have been exercised. Last local validation:
 
-- Backend: **97 tests passed**.
+- Backend: the full current test suite passes on SQLite; the earlier 97-test suite also passed on
+  real PostgreSQL.
 - Frontend: **production build succeeded; 2 unit tests passed**.
 - Local smoke: API health, SPA serving, all four roles, manager leave approval, office-role guard,
   employee check-in/out, approved WFH check-in, and role-specific admin pages.
 
 Remaining tasks require access or devices not available in this workspace:
 
-1. **Deploy staging:** user must push the repository to their private GitHub repo and create the
-   Render Blueprint in their own account. The current blueprint is intentionally free/demo-tier:
+1. **Finish Render staging:** correct `DATABASE_URL` to the full internal Postgres URL for a
+   web service in the same Render account and region. To provision public demo accounts, deploy
+   this code with `DEMO_MODE=true` and a `DEMO_PASSWORD` of at least 12 characters against a
+   fresh, disposable, fictional-data database. The current blueprint is intentionally free/demo-tier:
    Render free web services sleep and free Postgres expires after 30 days. Do not use it for real
    HR data; switch to paid always-on plans before production. Docker was unavailable locally, so the
    container build was not run.
@@ -157,7 +160,7 @@ py -3.12 -m venv .venv            # already exists
 .venv/Scripts/python -m pytest    # 97 tests, ~10 s on SQLite
 TEST_DATABASE_URL=postgresql://user:pass@host:5432/db .venv/Scripts/python -m pytest   # against Postgres (drops schema public!)
 .venv/Scripts/alembic upgrade head          # uses DATABASE_URL or sqlite:///./venxr_dev.db
-.venv/Scripts/python -m scripts.seed_demo   # local demo data (refuses in production)
+.venv/Scripts/python -m scripts.seed_demo   # local demo data; production requires DEMO_MODE and DEMO_PASSWORD
 .venv/Scripts/uvicorn app.main:app --reload --port 8000   # API docs at /api/docs
 
 # Frontend
