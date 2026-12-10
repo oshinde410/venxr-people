@@ -117,6 +117,8 @@
   border-radius: 24px 24px 0 0; padding: var(--s3); padding-bottom: calc(var(--s3) + env(safe-area-inset-bottom));
   animation: slide-up .2s ease;
 }
+.overlay .sheet { color: var(--graphite); }
+.overlay .sheet h1, .overlay .sheet h2, .overlay .sheet h3, .overlay .sheet h4 { color: var(--navy); }
 @media (min-width: 720px) {
   .overlay { align-items: center; }
   .sheet { border-radius: 24px; }
