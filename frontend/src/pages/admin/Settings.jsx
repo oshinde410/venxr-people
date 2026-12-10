@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { ExternalLink, MapPin } from 'lucide-react'
+import { ExternalLink, MapPin, Pencil } from 'lucide-react'
 import { api, errorMessage } from '../../api/client'
 import { useAuth } from '../../auth/AuthContext'
 import { useApi } from '../../hooks/useApi'
-import { useGeolocation } from '../../hooks/useGeolocation'
+import { explainGeoError, useGeolocation } from '../../hooks/useGeolocation'
 import { useToast } from '../../components/Toast'
 import { Alert, Button, Card, Field, Loadable, Modal, PageHead, StatusChip } from '../../components/ui'
 import { todayISO } from '../../utils/format'
@@ -25,6 +25,16 @@ export default function Settings() {
   const data = settingsForm || settings.data
   const setSetting = (key) => (event) => setSettingsForm((old) => ({ ...(old || settings.data), [key]: event.target.value }))
 
+  const openOffice = (item) => {
+    setError(null)
+    if (!item) {
+      setOffice({ name: '', address: '', latitude: '', longitude: '', radius_m: 100, is_active: true })
+    } else {
+      setOffice({ ...item, address: item.address || '' })
+    }
+    setOfficeModal(true)
+  }
+
   const saveSettings = async (event) => {
     event.preventDefault(); setBusy(true); setError(null)
     try {
@@ -38,14 +48,16 @@ export default function Settings() {
     try {
       const fix = await geo.locate()
       setOffice((old) => ({ ...old, latitude: fix.latitude, longitude: fix.longitude }))
-    } catch (e) { setError(errorMessage({ response: { data: { detail: e.code } } }, 'Could not get your location')) }
+    } catch (e) { setError(explainGeoError(e.code)) }
   }
 
   const saveOffice = async (event) => {
     event.preventDefault(); setBusy(true); setError(null)
     try {
-      await api.post('/offices', { ...office, latitude: Number(office.latitude), longitude: Number(office.longitude), radius_m: Number(office.radius_m) })
-      offices.reload(); setOfficeModal(false); setOffice({ name: '', address: '', latitude: '', longitude: '', radius_m: 100, is_active: true }); toast('Office added')
+      const body = { ...office, latitude: Number(office.latitude), longitude: Number(office.longitude), radius_m: Number(office.radius_m) }
+      if (office.id) await api.put(`/offices/${office.id}`, body)
+      else await api.post('/offices', body)
+      offices.reload(); setOfficeModal(false); setOffice({ name: '', address: '', latitude: '', longitude: '', radius_m: 100, is_active: true }); toast(office.id ? 'Office updated' : 'Office added')
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
 
@@ -76,12 +88,13 @@ export default function Settings() {
               </form>}
             </Loadable>
           </Card>
-          <Card title="Office geofences" action={<Button onClick={() => setOfficeModal(true)}><MapPin size={18} /> Add office</Button>}>
+          <Card title="Office geofences" action={<Button onClick={() => openOffice()}><MapPin size={18} /> Add office</Button>}>
             <Loadable {...offices}>
               <div className="list">{(offices.data || []).map((item) => (
                 <div className="list-item" key={item.id}>
                   <div className="grow"><div className="bold">{item.name}</div><div className="tiny muted">{item.address || 'No address'} · {item.radius_m} m · {item.latitude}, {item.longitude}</div></div>
                   <StatusChip status={item.is_active ? 'APPROVED' : 'CANCELLED'} />
+                  <button type="button" className="icon-btn" aria-label={`Edit ${item.name}`} onClick={() => openOffice(item)}><Pencil size={16} /></button>
                   <a className="icon-btn" href={`https://www.google.com/maps?q=${item.latitude},${item.longitude}`} target="_blank" rel="noreferrer" aria-label="Open office in Google Maps"><ExternalLink size={18} /></a>
                 </div>
               ))}</div>
@@ -117,9 +130,10 @@ export default function Settings() {
             <Field label="Longitude"><input className="input" type="number" step="any" value={office.longitude} onChange={(e) => setOffice((old) => ({ ...old, longitude: e.target.value }))} required /></Field>
           </div>
           <Field label="Check-in radius (metres)"><input className="input" type="number" min="20" max="5000" value={office.radius_m} onChange={(e) => setOffice((old) => ({ ...old, radius_m: e.target.value }))} /></Field>
+          <Field label="Status"><select className="input" value={String(office.is_active)} onChange={(e) => setOffice((old) => ({ ...old, is_active: e.target.value === 'true' }))}><option value="true">Active</option><option value="false">Inactive</option></select></Field>
           <Button type="button" variant="secondary" onClick={useLocation} loading={geo.status === 'locating'}><MapPin size={18} /> Use my current location</Button>
           {geo.accuracy && <div className="tiny muted">Fix accuracy: {geo.accuracy} m</div>}
-          <Button type="submit" block loading={busy}>Save office</Button>
+          <Button type="submit" block loading={busy}>{office.id ? 'Save office' : 'Add office'}</Button>
         </form>
       </Modal>
     </div>

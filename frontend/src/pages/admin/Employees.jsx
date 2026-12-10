@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
-import { Download, RefreshCw, UserPlus, Upload } from 'lucide-react'
+import { Download, Pencil, RefreshCw, Trash2, UserPlus, Upload } from 'lucide-react'
 import { api, downloadFile, errorMessage } from '../../api/client'
+import { useAuth } from '../../auth/AuthContext'
 import { useApi } from '../../hooks/useApi'
 import { useToast } from '../../components/Toast'
 import { Alert, Button, Card, Field, Loadable, Modal, PageHead, StatusChip } from '../../components/ui'
@@ -8,12 +9,14 @@ import { Alert, Button, Card, Field, Loadable, Modal, PageHead, StatusChip } fro
 const emptyPerson = { email: '', full_name: '', role: 'EMPLOYEE', designation: '', department_id: '', manager_id: '', joining_date: '', phone: '' }
 
 export default function Employees() {
+  const { isSuperAdmin } = useAuth()
   const toast = useToast()
   const people = useApi('/employees', { params: { include_inactive: true } })
   const departments = useApi('/departments')
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState(null)
   const [departmentModal, setDepartmentModal] = useState(false)
+  const [departmentEditing, setDepartmentEditing] = useState(null)
   const [departmentName, setDepartmentName] = useState('')
   const [form, setForm] = useState(emptyPerson)
   const [created, setCreated] = useState(null)
@@ -24,14 +27,18 @@ export default function Employees() {
 
   const reload = () => { people.reload(); departments.reload() }
   const openCreate = () => { setForm(emptyPerson); setCreated(null); setError(null); setCreating(true) }
-  const openEdit = (person) => {
-    setForm({
-      full_name: person.full_name || '', role: person.role, designation: person.designation || '',
-      department_id: person.department_id || '', manager_id: person.manager_id || '',
-      joining_date: person.joining_date || '', phone: person.phone || '', is_active: person.is_active,
-    })
+  const openEdit = async (person) => {
     setError(null)
-    setEditing(person)
+    try {
+      const { data } = await api.get(`/employees/${person.id}`)
+      const details = data.details
+      setForm({
+        full_name: person.full_name || '', role: person.role, designation: person.designation || '',
+        department_id: details?.department_id || '', manager_id: person.manager_id || '',
+        joining_date: details?.joining_date || '', phone: details?.phone || '', is_active: person.is_active,
+      })
+      setEditing(person)
+    } catch (e) { setError(errorMessage(e)) }
   }
 
   const submitCreate = async (event) => {
@@ -66,8 +73,9 @@ export default function Employees() {
   const resetPassword = async (person) => {
     try {
       const { data } = await api.post(`/employees/${person.id}/reset-password`)
-      setCreated({ ...data, email: person.email })
+      setCreated({ ...data, email: person.email, reset: true })
       setEditing(null)
+      setCreating(true)
     } catch (e) { toast(errorMessage(e), 'error') }
   }
 
@@ -86,8 +94,34 @@ export default function Employees() {
 
   const saveDepartment = async () => {
     setBusy(true); setError(null)
-    try { await api.post('/departments', { name: departmentName }); setDepartmentName(''); departments.reload(); toast('Department added') }
+    try {
+      if (departmentEditing) await api.put(`/departments/${departmentEditing.id}`, { name: departmentName })
+      else await api.post('/departments', { name: departmentName })
+      setDepartmentName(''); setDepartmentEditing(null); setDepartmentModal(false)
+      departments.reload(); toast(departmentEditing ? 'Department updated' : 'Department added')
+    }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
+  const deleteDepartment = async (department) => {
+    if (!window.confirm(`Delete the ${department.name} department?`)) return
+    try { await api.delete(`/departments/${department.id}`); departments.reload(); toast('Department deleted') }
+    catch (e) { toast(errorMessage(e), 'error') }
+  }
+
+  const downloadImportPasswords = (rows) => {
+    const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
+    const lines = [['email', 'temporary_password'], ...rows.filter((row) => row.temporary_password)
+      .map((row) => [row.email, row.temporary_password])]
+    const blob = new Blob([lines.map((line) => line.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })
+    const href = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = href
+    anchor.download = 'employee_temporary_passwords.csv'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(href), 10_000)
   }
 
   return (
@@ -100,7 +134,8 @@ export default function Employees() {
       </PageHead>
       {error && <Alert tone="danger">{error}</Alert>}
       {created?.import && (
-        <Card title="Import results">
+        <Card title="Import results" action={created.rows.some((row) => row.temporary_password) &&
+          <Button size="sm" variant="secondary" onClick={() => downloadImportPasswords(created.rows)}><Download size={16} /> Download temp passwords</Button>}>
           <div className="list">{created.rows.map((row) => <div className="list-item" key={row.row}>
             <div className="grow"><div className="bold small">{row.email}</div>{row.message && <div className="tiny muted">{row.message}</div>}</div>
             <StatusChip status={row.status === 'error' ? 'REJECTED' : row.status === 'created' ? 'APPROVED' : 'COMPLETED'} />
@@ -124,13 +159,17 @@ export default function Employees() {
         </Card>
         <Card title="Departments" action={<Button size="sm" variant="secondary" onClick={() => setDepartmentModal(true)}>Add</Button>}>
           <Loadable {...departments}><div className="list">{(departments.data || []).map((dept) =>
-            <div className="list-item" key={dept.id}><div className="grow bold">{dept.name}</div><span className="tiny muted">{dept.headcount} people</span></div>)}</div></Loadable>
+            <div className="list-item" key={dept.id}>
+              <div className="grow"><div className="bold">{dept.name}</div><span className="tiny muted">{dept.headcount} people</span></div>
+              <button type="button" className="icon-btn" aria-label={`Edit ${dept.name}`} onClick={() => { setDepartmentEditing(dept); setDepartmentName(dept.name); setDepartmentModal(true) }}><Pencil size={16} /></button>
+              <button type="button" className="icon-btn" aria-label={`Delete ${dept.name}`} onClick={() => deleteDepartment(dept)}><Trash2 size={16} /></button>
+            </div>)}</div></Loadable>
         </Card>
       </div>
 
       <Modal open={creating} onClose={() => setCreating(false)} title="Add employee">
         {created && !created.import ? (
-          <div className="stack"><Alert tone="success">Employee created. Show this temporary password once.</Alert>
+          <div className="stack"><Alert tone="success">{created.reset ? 'Password reset. Show this temporary password once.' : 'Employee created. Show this temporary password once.'}</Alert>
             <Card><div className="small muted">{created.email}</div><code style={{ fontSize: 18 }}>{created.temporary_password}</code></Card>
             <Button onClick={() => setCreating(false)}>Done</Button></div>
         ) : (
@@ -139,7 +178,7 @@ export default function Employees() {
             <Field label="Full name"><input className="input" value={form.full_name} onChange={set('full_name')} required /></Field>
             <Field label="Work email"><input className="input" type="email" value={form.email} onChange={set('email')} required /></Field>
             <div className="grid-two">
-              <Field label="Role"><select className="input" value={form.role} onChange={set('role')}><option>EMPLOYEE</option><option>MANAGER</option><option>HR_ADMIN</option><option>SUPER_ADMIN</option></select></Field>
+              <Field label="Role"><select className="input" value={form.role} onChange={set('role')}><option>EMPLOYEE</option><option>MANAGER</option>{isSuperAdmin && <><option>HR_ADMIN</option><option>SUPER_ADMIN</option></>}</select></Field>
               <Field label="Designation"><input className="input" value={form.designation} onChange={set('designation')} /></Field>
               <Field label="Department"><select className="input" value={form.department_id} onChange={set('department_id')}><option value="">No department</option>{(departments.data || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
               <Field label="Manager"><select className="input" value={form.manager_id} onChange={set('manager_id')}><option value="">No manager</option>{(people.data || []).filter((p) => p.is_active).map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></Field>
@@ -156,18 +195,20 @@ export default function Employees() {
           {error && <Alert tone="danger">{error}</Alert>}
           <Field label="Full name"><input className="input" value={form.full_name} onChange={set('full_name')} required /></Field>
           <div className="grid-two">
-            <Field label="Role"><select className="input" value={form.role} onChange={set('role')}><option>EMPLOYEE</option><option>MANAGER</option><option>HR_ADMIN</option><option>SUPER_ADMIN</option></select></Field>
+            <Field label="Role"><select className="input" value={form.role} onChange={set('role')}><option>EMPLOYEE</option><option>MANAGER</option>{isSuperAdmin && <><option>HR_ADMIN</option><option>SUPER_ADMIN</option></>}</select></Field>
             <Field label="Designation"><input className="input" value={form.designation} onChange={set('designation')} /></Field>
             <Field label="Department"><select className="input" value={form.department_id || ''} onChange={set('department_id')}><option value="">No department</option>{(departments.data || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
             <Field label="Manager"><select className="input" value={form.manager_id || ''} onChange={set('manager_id')}><option value="">No manager</option>{(people.data || []).filter((p) => p.id !== editing.id && p.is_active).map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></Field>
+            <Field label="Joining date"><input className="input" type="date" value={form.joining_date || ''} onChange={set('joining_date')} /></Field>
+            <Field label="Phone"><input className="input" value={form.phone || ''} onChange={set('phone')} /></Field>
           </div>
           <Field label="Active"><select className="input" value={String(form.is_active)} onChange={(e) => setForm((old) => ({ ...old, is_active: e.target.value === 'true' }))}><option value="true">Active</option><option value="false">Inactive</option></select></Field>
           <div className="row wrap"><Button type="submit" loading={busy}>Save changes</Button><Button type="button" variant="secondary" onClick={() => resetPassword(editing)}><RefreshCw size={18} /> Reset password</Button></div>
         </form>}
       </Modal>
 
-      <Modal open={departmentModal} onClose={() => setDepartmentModal(false)} title="Add department">
-        <div className="stack"><Field label="Department name"><input className="input" value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} /></Field><Button onClick={saveDepartment} loading={busy} disabled={departmentName.length < 2}>Add department</Button></div>
+      <Modal open={departmentModal} onClose={() => { setDepartmentModal(false); setDepartmentEditing(null); setDepartmentName('') }} title={departmentEditing ? 'Edit department' : 'Add department'}>
+        <div className="stack"><Field label="Department name"><input className="input" value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} /></Field><Button onClick={saveDepartment} loading={busy} disabled={departmentName.length < 2}>{departmentEditing ? 'Save department' : 'Add department'}</Button></div>
       </Modal>
     </div>
   )

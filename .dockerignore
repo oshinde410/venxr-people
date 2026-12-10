@@ -1,0 +1,12 @@
+.git
+.gitignore
+.venv
+**/.venv
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/.vite
+**/dist
+**/.env
+**/venxr_dev.db
+**/*.py[cod]
