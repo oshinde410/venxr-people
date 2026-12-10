@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: venxr-people
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: venxr-db
+          property: connectionString
+      - key: ALLOWED_EMAIL_DOMAIN
+        sync: false
+      - key: CORS_ORIGINS
+        value: ""
+
+databases:
+  - name: venxr-db
+    plan: free
