@@ -27,6 +27,8 @@ export default function AttendanceCard({ onChange, compact = false }) {
   const [busy, setBusy] = useState(null)          // 'in' | 'out' | null
   const [problem, setProblem] = useState(null)    // { message, retry }
   const [consentOpen, setConsentOpen] = useState(false)
+  const [monitoringConsentOpen, setMonitoringConsentOpen] = useState(false)
+  const [monitoringDismissedFor, setMonitoringDismissedFor] = useState(null)
   const [confirmIn, setConfirmIn] = useState(false)
   const [confirmOut, setConfirmOut] = useState(false)
   const offsetRef = useRef(0)                     // server clock - device clock (ms)
@@ -63,11 +65,27 @@ export default function AttendanceCard({ onChange, compact = false }) {
   }, [load])
 
   const active = today?.active_session
+  const hasMonitoringConsent = Boolean(user?.location_monitoring_consent_at)
+  const hasConsent = Boolean(user?.location_consent_at || today?.location_consent_given)
+  const hadMonitoringConsent = useRef(hasMonitoringConsent)
+
+  useEffect(() => {
+    if (hasMonitoringConsent) hadMonitoringConsent.current = true
+    else if (hadMonitoringConsent.current && active?.id) setMonitoringDismissedFor(active.id)
+  }, [active?.id, hasMonitoringConsent])
+
+  useEffect(() => {
+    if (active?.mode === 'OFFICE' && hasConsent && !hasMonitoringConsent
+        && monitoringDismissedFor !== active.id) {
+      setMonitoringConsentOpen(true)
+    } else {
+      setMonitoringConsentOpen(false)
+    }
+  }, [active?.id, active?.mode, hasConsent, hasMonitoringConsent, monitoringDismissedFor])
+
   const liveMinutes = today
     ? today.completed_minutes + (active ? Math.floor((now + offsetRef.current - Date.parse(active.check_in_at)) / 60000) : 0)
     : 0
-
-  const hasConsent = Boolean(user?.location_consent_at || today?.location_consent_given)
 
   const doCheckIn = async ({ useGps }) => {
     setProblem(null)
@@ -121,6 +139,22 @@ export default function AttendanceCard({ onChange, compact = false }) {
     } catch (e) {
       toast(errorMessage(e), 'error')
     }
+  }
+
+  const giveMonitoringConsent = async () => {
+    try {
+      const { data } = await api.post('/auth/location-monitoring-consent')
+      setUser(data)
+      setMonitoringConsentOpen(false)
+      toast('Scheduled office location checks enabled')
+    } catch (e) {
+      toast(errorMessage(e), 'error')
+    }
+  }
+
+  const declineMonitoringConsent = () => {
+    setMonitoringDismissedFor(active?.id || null)
+    setMonitoringConsentOpen(false)
   }
 
   const doCheckOut = async () => {
@@ -203,6 +237,14 @@ export default function AttendanceCard({ onChange, compact = false }) {
 
       {today?.leave && <p className="muted-dark" style={{ marginTop: 12 }}>On approved leave today: {today.leave}</p>}
 
+      {active?.mode === 'OFFICE' && (
+        <p className="tiny muted" style={{ marginTop: 12 }}>
+          {hasMonitoringConsent
+            ? `Scheduled location checks run every ${today.location_check_interval_hours || 2} hours only while this app is open and visible. They stop at check-out.`
+            : 'Scheduled location checks are off. You can enable them from your profile settings.'}
+        </p>
+      )}
+
       {geo.status === 'locating' && (
         <div className="locating" style={{ marginTop: 16 }} role="status">
           <Loader2 size={18} className="spinner" /> Getting your location{geo.accuracy ? ` (±${Math.round(geo.accuracy)} m)` : '…'}
@@ -272,14 +314,31 @@ export default function AttendanceCard({ onChange, compact = false }) {
             <p>Venxr People checks that you are inside the office when you check in. To do that it needs your phone's location.</p>
           </div>
           <ul className="small" style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
-            <li><strong>Only at check-in and check-out.</strong> Location is read when you check in and, if available, when you check out. There is no background tracking.</li>
+            <li><strong>Only for attendance.</strong> Location is read at check-in and, if available, at check-out. Separate consent is required for scheduled checks during an office session.</li>
             <li><strong>Your pins are private.</strong> Only you can see your recorded office check-in/out pins. Managers and HR see attendance status, times and distance from the office, not your map pins or raw coordinates.</li>
             <li><strong>Map provider.</strong> OpenStreetMap receives requests for map tiles around the areas shown, which reveals their approximate locations. It does not receive your GPS coordinates directly.</li>
             <li><strong>Not stored for WFH days.</strong> On approved WFH you can check in without sharing location.</li>
-            <li><strong>Used only for attendance.</strong> Coordinates are stored in Venxr and shown only to you. You can withdraw consent from your profile; you then won't be able to check in at the office.</li>
+            <li><strong>You control consent.</strong> You can withdraw location consent from your profile. Without it, you cannot check in at the office.</li>
           </ul>
           <Button size="lg" block onClick={giveConsent}>I agree — continue</Button>
           <Button variant="ghost" onClick={() => setConsentOpen(false)}>Not now</Button>
+        </div>
+      </Modal>
+
+      <Modal open={monitoringConsentOpen} onClose={declineMonitoringConsent} title="Scheduled office location checks">
+        <div className="stack">
+          <p>
+            While you are checked in at the office, Venxr People can request one location sample every
+            {' '}{today?.location_check_interval_hours || 2} hours.
+          </p>
+          <ul className="small" style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
+            <li>Checks happen only while this app is open and visible. They pause when hidden or closed and stop at check-out; this PWA cannot track location in the background.</li>
+            <li>Only the check time and inside/outside/unknown result are stored, not the periodic GPS coordinates. HR is alerted after three consecutive valid outside results.</li>
+            <li>Unavailable, denied, or imprecise GPS results are marked unknown and do not count as outside. Browser scheduling can be delayed; samples do not prove continuous presence.</li>
+            <li>You can withdraw this separate consent in your profile at any time. Check-in/out location consent remains separate.</li>
+          </ul>
+          <Button size="lg" block onClick={giveMonitoringConsent}>I agree to scheduled checks</Button>
+          <Button variant="ghost" onClick={declineMonitoringConsent}>Not now</Button>
         </div>
       </Modal>
 

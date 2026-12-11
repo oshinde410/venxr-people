@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ExternalLink, MapPin, Pencil } from 'lucide-react'
 import { api, errorMessage } from '../../api/client'
 import { useAuth } from '../../auth/AuthContext'
@@ -18,6 +18,7 @@ export default function Settings() {
   const audit = useApi('/audit-logs')
   const geo = useGeolocation()
   const [settingsForm, setSettingsForm] = useState(null)
+  const [locationInterval, setLocationInterval] = useState('2')
   const [officeModal, setOfficeModal] = useState(false)
   const [office, setOffice] = useState({ name: '', address: '', latitude: '', longitude: '', radius_m: 100, is_active: true })
   const [holiday, setHoliday] = useState({ date: todayISO(), name: '' })
@@ -25,6 +26,12 @@ export default function Settings() {
   const [busy, setBusy] = useState(false)
   const data = settingsForm || settings.data
   const setSetting = (key) => (event) => setSettingsForm((old) => ({ ...(old || settings.data), [key]: event.target.value }))
+
+  useEffect(() => {
+    if (settings.data?.location_check_interval_hours) {
+      setLocationInterval(String(settings.data.location_check_interval_hours))
+    }
+  }, [settings.data?.location_check_interval_hours])
 
   const openOffice = (item) => {
     setError(null)
@@ -39,8 +46,24 @@ export default function Settings() {
   const saveSettings = async (event) => {
     event.preventDefault(); setBusy(true); setError(null)
     try {
-      await api.put('/settings', { ...data, max_gps_accuracy_m: Number(data.max_gps_accuracy_m) })
+      await api.put('/settings', {
+        ...data,
+        email_domain: data.email_domain?.trim() || null,
+        max_gps_accuracy_m: Number(data.max_gps_accuracy_m),
+      })
       settings.reload(); setSettingsForm(null); toast('Company settings updated')
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
+  const saveLocationInterval = async (event) => {
+    event.preventDefault()
+    setBusy(true); setError(null)
+    try {
+      await api.put('/settings/location-monitoring', {
+        location_check_interval_hours: Number(locationInterval),
+      })
+      settings.reload()
+      toast('Location check interval updated')
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
 
@@ -76,12 +99,27 @@ export default function Settings() {
     <div className="stack">
       <PageHead title={isSuperAdmin ? 'Offices & settings' : 'Holidays & audit'} />
       {error && <Alert tone="danger">{error}</Alert>}
+      <Card title="Scheduled location checks">
+        <form className="row wrap" onSubmit={saveLocationInterval}>
+          <Field label="Check interval (hours)" hint="Between 1 and 8 hours. Checks are foreground-only and require each employee's consent.">
+            <input className="input" type="number" min="1" max="8" step="1"
+              value={locationInterval} onChange={(event) => setLocationInterval(event.target.value)} required />
+          </Field>
+          <Button type="submit" loading={busy} disabled={!locationInterval || Number(locationInterval) < 1 || Number(locationInterval) > 8}>
+            Save interval
+          </Button>
+        </form>
+      </Card>
       {isSuperAdmin && (
         <>
           <Card title="Company settings">
             <Loadable {...settings}>
               {data && <form className="grid-two" onSubmit={saveSettings}>
                 <Field label="Company name"><input className="input" value={data.company_name} onChange={setSetting('company_name')} /></Field>
+                <Field label="Work email domain" hint="New account requests are matched to this organization by email domain.">
+                  <input className="input" type="text" autoComplete="off" placeholder="company.com"
+                    value={data.email_domain || ''} onChange={setSetting('email_domain')} />
+                </Field>
                 <Field label="Timezone"><input className="input" value={data.timezone} onChange={setSetting('timezone')} /></Field>
                 <Field label="Maximum GPS accuracy (metres)"><input className="input" type="number" min="10" max="1000" value={data.max_gps_accuracy_m} onChange={setSetting('max_gps_accuracy_m')} /></Field>
                 <Field label="Weekend days" hint="ISO weekdays, 1=Mon through 7=Sun"><input className="input" value={data.weekend_days} onChange={setSetting('weekend_days')} /></Field>

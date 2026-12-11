@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta, timezone
 
 from app.enums import RequestStatus, SessionStatus
-from app.models import AttendanceSession, LeaveRequest, Office, WfhDate, WfhRequest
+from app.models import AttendanceSession, LeaveRequest, LocationCheck, Notification, Office, WfhDate, WfhRequest
 from tests.conftest import auth, north_of_office
 
 
@@ -47,6 +47,81 @@ def test_check_in_inside_geofence(client, db, office, org, frozen):
     manager_history = client.get(f"/api/attendance/users/{org['emp'].id}/history", headers=auth(org["lead"]))
     assert manager_history.status_code == 200
     assert "latitude" not in manager_history.text and "location_points" not in manager_history.text
+
+
+def test_periodic_location_checks_require_separate_consent_and_report_three_outside_samples(
+    client, db, office, org, frozen,
+):
+    assert check_in(client, org["emp"], pos(10)).status_code == 200
+    status_res = client.get("/api/attendance/location-monitor/status", headers=auth(org["emp"]))
+    assert status_res.status_code == 200
+    assert status_res.json()["active"] is False
+    assert status_res.json()["consent_required"] is True
+
+    consent = client.post("/api/auth/location-monitoring-consent", headers=auth(org["emp"]))
+    assert consent.status_code == 200
+    monitor = client.get("/api/attendance/location-monitor/status", headers=auth(org["emp"])).json()
+    assert monitor["active"] is True and monitor["interval_hours"] == 2
+    assert client.post("/api/attendance/location-monitor/check", headers=auth(org["emp"]),
+                       json={"position": pos(10)}).status_code == 429
+
+    for consecutive in (1, 2, 3):
+        frozen.advance(hours=2)
+        result = client.post(
+            "/api/attendance/location-monitor/check",
+            headers=auth(org["emp"]),
+            json={"position": pos(800)},
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()["result"] == "OUTSIDE"
+        assert result.json()["consecutive_outside"] == consecutive
+        assert result.json()["hr_notified"] is (consecutive == 3)
+
+    assert db.query(LocationCheck).count() == 3
+    assert db.query(Notification).filter(Notification.user_id == org["hr"].id).count() == 1
+
+
+def test_unknown_periodic_location_sample_resets_outside_streak(client, db, office, org, frozen):
+    check_in(client, org["emp"], pos(10))
+    client.post("/api/auth/location-monitoring-consent", headers=auth(org["emp"]))
+
+    def sample(body):
+        frozen.advance(hours=2)
+        return client.post("/api/attendance/location-monitor/check", headers=auth(org["emp"]), json=body)
+
+    first = sample({"position": pos(800)})
+    assert first.json()["consecutive_outside"] == 1
+    unknown = sample({"location_status": "DENIED"})
+    assert unknown.json()["result"] == "UNKNOWN" and unknown.json()["consecutive_outside"] == 0
+    after_unknown = sample({"position": pos(800)})
+    assert after_unknown.json()["consecutive_outside"] == 1
+    assert db.query(Notification).filter(Notification.user_id == org["hr"].id).count() == 0
+
+
+def test_periodic_location_monitor_stops_after_checkout(client, office, org, frozen):
+    check_in(client, org["emp"], pos(10))
+    client.post("/api/auth/location-monitoring-consent", headers=auth(org["emp"]))
+    frozen.advance(hours=2)
+    assert check_out(client, org["emp"]).status_code == 200
+    status_res = client.get("/api/attendance/location-monitor/status", headers=auth(org["emp"]))
+    assert status_res.status_code == 200 and status_res.json()["active"] is False
+    stopped = client.post("/api/attendance/location-monitor/check", headers=auth(org["emp"]),
+                          json={"position": pos(10)})
+    assert stopped.status_code == 409
+
+
+def test_periodic_location_monitor_never_tracks_wfh_sessions(client, db, office, org, frozen):
+    approve_wfh(db, org["emp"], date(2025, 12, 10))
+    assert check_in(client, org["emp"], pos(30_000)).status_code == 200
+    assert client.post("/api/auth/location-monitoring-consent", headers=auth(org["emp"])).status_code == 200
+    status_res = client.get("/api/attendance/location-monitor/status", headers=auth(org["emp"]))
+    assert status_res.status_code == 200 and status_res.json()["active"] is False
+    blocked = client.post(
+        "/api/attendance/location-monitor/check",
+        headers=auth(org["emp"]),
+        json={"position": pos(30_000)},
+    )
+    assert blocked.status_code == 409
 
 
 def test_check_in_outside_geofence_rejected(client, db, office, org, frozen):

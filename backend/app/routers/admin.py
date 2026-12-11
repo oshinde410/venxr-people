@@ -8,8 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user, require_admin, require_super_admin
-from app.models import AuditLog, Holiday, Office, User
-from app.schemas.admin import CompanySettingsIO, HolidayIn, HolidayOut, OfficeGeofenceOut, OfficeIn, OfficeOut
+from app.models import AuditLog, Holiday, Office, Organization, User
+from app.schemas.admin import (
+    CompanySettingsIO, HolidayIn, HolidayOut, LocationMonitoringIn, OfficeGeofenceOut, OfficeIn, OfficeOut,
+)
 from app.schemas.common import Message
 from app.services.notify import audit
 from app.services.settings import get_company_settings
@@ -66,17 +68,62 @@ def update_office(office_id: int, body: OfficeIn, actor: User = Depends(require_
 
 @router.get("/settings", response_model=CompanySettingsIO)
 def read_settings(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return get_company_settings(db)
+    settings = get_company_settings(db)
+    organization = db.get(Organization, settings.tenant_id)
+    return CompanySettingsIO(
+        company_name=settings.company_name,
+        email_domain=organization.email_domain if organization else None,
+        timezone=settings.timezone,
+        max_gps_accuracy_m=settings.max_gps_accuracy_m,
+        weekend_days=settings.weekend_days,
+        location_check_interval_hours=settings.location_check_interval_hours,
+    )
 
 
 @router.put("/settings", response_model=CompanySettingsIO)
 def update_settings(body: CompanySettingsIO, actor: User = Depends(require_super_admin), db: Session = Depends(get_db)):
     settings = get_company_settings(db)
-    for field, value in body.model_dump().items():
+    organization = db.get(Organization, settings.tenant_id)
+    if organization is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    if body.email_domain:
+        conflicting = db.scalar(select(Organization).where(
+            Organization.email_domain == body.email_domain,
+            Organization.id != organization.id,
+        ))
+        if conflicting:
+            raise HTTPException(status.HTTP_409_CONFLICT, "That email domain belongs to another organization")
+    for field, value in body.model_dump(exclude={"email_domain", "location_check_interval_hours"}).items():
         setattr(settings, field, value)
-    audit(db, actor, "settings.updated", "company_settings", 1, body.model_dump())
+    organization.name = body.company_name
+    organization.email_domain = body.email_domain
+    audit(db, actor, "settings.updated", "company_settings", settings.id, body.model_dump())
     db.commit()
     return settings
+
+
+@router.put("/settings/location-monitoring", response_model=CompanySettingsIO)
+def update_location_monitoring(
+    body: LocationMonitoringIn,
+    actor: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    settings = get_company_settings(db)
+    settings.location_check_interval_hours = body.location_check_interval_hours
+    audit(
+        db, actor, "settings.location_monitoring_updated", "company_settings", settings.id,
+        {"location_check_interval_hours": body.location_check_interval_hours},
+    )
+    db.commit()
+    organization = db.get(Organization, settings.tenant_id)
+    return CompanySettingsIO(
+        company_name=settings.company_name,
+        email_domain=organization.email_domain if organization else None,
+        timezone=settings.timezone,
+        max_gps_accuracy_m=settings.max_gps_accuracy_m,
+        weekend_days=settings.weekend_days,
+        location_check_interval_hours=settings.location_check_interval_hours,
+    )
 
 
 # ---------- Holidays ----------

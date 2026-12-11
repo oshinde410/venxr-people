@@ -1,7 +1,7 @@
 """GPS attendance endpoints (module M1)."""
 import csv
 import io
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
@@ -10,11 +10,15 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user, require_manager_or_admin
-from app.enums import AttendanceMode, ClosedBy, RequestStatus, SessionStatus
-from app.models import AttendanceSession, LeaveRequest, RegularisationRequest, User, WfhDate, WfhRequest
+from app.enums import AttendanceMode, ClosedBy, RequestStatus, Role, SessionStatus
+from app.models import (
+    AttendanceSession, LeaveRequest, LocationCheck, Office, RegularisationRequest,
+    User, WfhDate, WfhRequest,
+)
 from app.schemas.attendance import (
     AttendanceLocationOut, CheckInIn, CheckOutIn, DaySummary, DecisionIn, RegularisationIn,
-    RegularisationOut, SessionOut, TeamDayOut, TeamRow, TodayOut,
+    LocationCheckIn, LocationCheckOut, LocationMonitorOut, RegularisationOut, SessionOut, TeamDayOut,
+    TeamRow, TodayOut,
 )
 from app.schemas.common import UserBrief
 from app.services import clock, hierarchy
@@ -25,6 +29,8 @@ from app.services.attendance import (
 )
 from app.services.calendar import approved_leave_on, has_approved_wfh
 from app.services.notify import audit, notify, notify_approvers
+from app.services.geofence import OfficePoint, evaluate_geofence
+from app.services.settings import get_company_settings
 
 router = APIRouter(prefix="/api/attendance", tags=["attendance"])
 MAX_RANGE_DAYS = 93
@@ -72,6 +78,7 @@ def _today_payload(db: Session, user: User) -> TodayOut:
                 session_id=session.id, action="CHECK_OUT",
                 latitude=session.check_out_lat, longitude=session.check_out_lng,
             ))
+    company_settings = get_company_settings(db)
     db.commit()
     return TodayOut(
         date=today, server_time=now, status=state,
@@ -83,6 +90,7 @@ def _today_payload(db: Session, user: User) -> TodayOut:
         missed_checkouts=[SessionOut.of(s, 0) for s in missed],
         location_consent_given=user.location_consent_at is not None,
         location_points=location_points,
+        location_check_interval_hours=company_settings.location_check_interval_hours,
     )
 
 
@@ -121,6 +129,149 @@ def do_check_out(body: CheckOutIn, user: User = Depends(get_current_user), db: S
 @router.get("/me/today", response_model=TodayOut)
 def my_today(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return _today_payload(db, user)
+
+
+def _active_monitor_session(db: Session, user: User) -> AttendanceSession | None:
+    today = clock.today_local(db)
+    closed = close_stale_sessions(db, user.id, today)
+    if closed:
+        db.commit()
+    session = db.scalar(
+        select(AttendanceSession)
+        .where(
+            AttendanceSession.user_id == user.id,
+            AttendanceSession.status == SessionStatus.ACTIVE,
+        )
+        .with_for_update()
+    )
+    if (
+        session is None
+        or session.mode != AttendanceMode.OFFICE
+        or user.location_consent_at is None
+        or not user.is_active
+    ):
+        return None
+    return session
+
+
+def _monitor_schedule(db: Session, session: AttendanceSession | None) -> LocationMonitorOut:
+    settings = get_company_settings(db)
+    interval = settings.location_check_interval_hours
+    now = clock.now_utc()
+    if session is None:
+        return LocationMonitorOut(active=False, interval_hours=interval, server_time=now)
+    base = session.last_location_check_at or session.check_in_at
+    return LocationMonitorOut(
+        active=True,
+        server_time=now,
+        session_id=session.id,
+        mode=session.mode,
+        check_in_at=session.check_in_at,
+        interval_hours=interval,
+        last_check_at=session.last_location_check_at,
+        next_check_at=base + timedelta(hours=interval),
+    )
+
+
+@router.get("/location-monitor/status", response_model=LocationMonitorOut)
+def location_monitor_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Return whether a foreground-only periodic location sample is due for this user."""
+    session = _active_monitor_session(db, user)
+    if session is not None and user.location_monitoring_consent_at is None:
+        return LocationMonitorOut(
+            active=False,
+            consent_required=True,
+            server_time=clock.now_utc(),
+            interval_hours=get_company_settings(db).location_check_interval_hours,
+        )
+    return _monitor_schedule(db, session)
+
+
+@router.post("/location-monitor/check", response_model=LocationCheckOut)
+def record_location_check(
+    body: LocationCheckIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    session = _active_monitor_session(db, user)
+    if session is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Periodic location checks require an active office check-in and current location consent.",
+        )
+    if user.location_monitoring_consent_at is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Scheduled location checks require your separate consent.",
+        )
+
+    settings = get_company_settings(db)
+    now = clock.now_utc()
+    due_at = (session.last_location_check_at or session.check_in_at) + timedelta(
+        hours=settings.location_check_interval_hours
+    )
+    if now < due_at:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "The next location check is not due yet.")
+
+    result = "UNKNOWN"
+    if body.location_status == "CAPTURED" and body.position is not None:
+        offices = [
+            OfficePoint(office.id, office.name, office.latitude, office.longitude, office.radius_m)
+            for office in db.scalars(select(Office).where(Office.is_active.is_(True)))
+        ]
+        geofence = evaluate_geofence(
+            body.position.latitude,
+            body.position.longitude,
+            body.position.accuracy_m,
+            offices,
+            settings.max_gps_accuracy_m,
+        )
+        if geofence.inside:
+            result = "INSIDE"
+        elif geofence.reason == "OUTSIDE_GEOFENCE":
+            result = "OUTSIDE"
+
+    previous = db.scalar(
+        select(LocationCheck)
+        .where(LocationCheck.session_id == session.id)
+        .order_by(LocationCheck.id.desc())
+        .limit(1)
+    )
+    consecutive_outside = (
+        previous.consecutive_outside + 1 if result == "OUTSIDE" and previous else
+        1 if result == "OUTSIDE" else 0
+    )
+    location_check = LocationCheck(
+        session_id=session.id,
+        user_id=user.id,
+        checked_at=now,
+        result=result,
+        consecutive_outside=consecutive_outside,
+    )
+    db.add(location_check)
+    session.last_location_check_at = now
+
+    hr_user_ids = list(db.scalars(
+        select(User.id).where(User.role == Role.HR_ADMIN, User.is_active.is_(True))
+    ))
+    hr_notified = result == "OUTSIDE" and consecutive_outside == 3 and bool(hr_user_ids)
+    if hr_notified:
+        for hr_user_id in hr_user_ids:
+            notify(
+                db,
+                hr_user_id,
+                "Employee outside office geofence",
+                f"{user.full_name} was outside the office geofence on three consecutive scheduled checks.",
+                "/attendance",
+            )
+    db.commit()
+    return LocationCheckOut(
+        checked_at=now,
+        next_check_at=now + timedelta(hours=settings.location_check_interval_hours),
+        result=result,
+        consecutive_outside=consecutive_outside,
+        hr_notified=hr_notified,
+    )
 
 
 def _validate_range(start: date | None, end: date | None, today: date, default_days: int = 30) -> tuple[date, date]:

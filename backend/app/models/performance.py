@@ -6,11 +6,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, UTCDateTime, utcnow
 from app.enums import AppraisalStatus, CycleStatus, GoalStatus
-from app.models._common import enum_col
+from app.models._common import TenantScoped, enum_col
 from app.models.core import User
 
 
-class AppraisalCycle(Base):
+class AppraisalCycle(TenantScoped, Base):
     __tablename__ = "appraisal_cycles"
     __table_args__ = (
         CheckConstraint("period_end >= period_start", name="ck_cycle_period"),
@@ -27,7 +27,7 @@ class AppraisalCycle(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
-class Appraisal(Base):
+class Appraisal(TenantScoped, Base):
     """One participant in a cycle: self-review -> manager review & rating -> closed."""
 
     __tablename__ = "appraisals"
@@ -51,7 +51,7 @@ class Appraisal(Base):
     reviewer: Mapped[User | None] = relationship(foreign_keys=[reviewer_id], lazy="joined")
 
 
-class Goal(Base):
+class Goal(TenantScoped, Base):
     __tablename__ = "goals"
     __table_args__ = (
         CheckConstraint("weightage BETWEEN 1 AND 100", name="ck_goal_weightage"),
@@ -79,7 +79,7 @@ class Goal(Base):
     )
 
 
-class GoalUpdate(Base):
+class GoalUpdate(TenantScoped, Base):
     __tablename__ = "goal_updates"
 
     id: Mapped[int] = mapped_column(primary_key=True)

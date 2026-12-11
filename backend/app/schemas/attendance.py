@@ -74,6 +74,40 @@ class TodayOut(BaseModel):
     missed_checkouts: list[SessionOut]  # earlier sessions awaiting regularisation
     location_consent_given: bool
     location_points: list[AttendanceLocationOut]
+    location_check_interval_hours: int
+
+
+class LocationMonitorOut(BaseModel):
+    active: bool
+    consent_required: bool = False
+    server_time: datetime
+    session_id: int | None = None
+    mode: AttendanceMode | None = None
+    check_in_at: datetime | None = None
+    interval_hours: int
+    last_check_at: datetime | None = None
+    next_check_at: datetime | None = None
+
+
+class LocationCheckIn(BaseModel):
+    position: PositionIn | None = None
+    location_status: Literal["CAPTURED", "DENIED", "UNAVAILABLE"] = "CAPTURED"
+
+    @model_validator(mode="after")
+    def position_matches_status(self):
+        if self.location_status == "CAPTURED" and self.position is None:
+            raise ValueError("A position is required for a captured location check")
+        if self.location_status != "CAPTURED" and self.position is not None:
+            raise ValueError("A position cannot be included for an unavailable check")
+        return self
+
+
+class LocationCheckOut(BaseModel):
+    checked_at: datetime
+    next_check_at: datetime
+    result: Literal["INSIDE", "OUTSIDE", "UNKNOWN"]
+    consecutive_outside: int
+    hr_notified: bool
 
 
 class DaySummary(BaseModel):

@@ -17,7 +17,7 @@ import app.models  # noqa: F401  (register tables)
 from app.database import Base, get_db
 from app.enums import Role
 from app.main import app
-from app.models import Department, LeaveType, Office, User
+from app.models import Department, LeaveType, Office, Organization, User
 import app.security as security
 from argon2 import PasswordHasher
 from app.security import create_access_token, hash_password
@@ -63,9 +63,15 @@ def db():
     Base.metadata.create_all(engine)
     TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     session = TestingSession()
+    session.info["tenant_id"] = 1
+    session.add(Organization(
+        id=1, name="Venxr Test", slug="venxr-test", email_domain="venxr-test.com", is_active=True,
+    ))
+    session.commit()
 
     def _get_db():
         s = TestingSession()
+        s.info["tenant_id"] = 1
         try:
             yield s
         finally:
@@ -125,7 +131,7 @@ def make_user(db):
 
 
 def auth(user: User) -> dict:
-    return {"Authorization": f"Bearer {create_access_token(user.id, user.token_version)}"}
+    return {"Authorization": f"Bearer {create_access_token(user.id, user.token_version, user.tenant_id)}"}
 
 
 @pytest.fixture

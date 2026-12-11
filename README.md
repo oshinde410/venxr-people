@@ -1,6 +1,7 @@
 # Venxr People
 
-Venxr People is a single-origin HR PWA built with FastAPI, SQLAlchemy, React and Vite.
+Venxr People is a multi-organization HR PWA built with FastAPI, SQLAlchemy, React and Vite.
+Each organization has isolated company data and its own administrators.
 
 ## Quick start
 
@@ -40,11 +41,24 @@ npm test
 The production frontend build is written to `backend/static/`. FastAPI serves the API and the
 built PWA from the same origin.
 
+## Organization onboarding
+
+- A new organization registers from the sign-in screen; its creator becomes its first Super-admin.
+- Employees request accounts using an email address on the organization's configured work domain.
+- HR admins and Super-admins review requests under **Employees → Registration requests**.
+- Google sign-in is optional. Configure a Google Identity Services Web client ID as
+  `GOOGLE_CLIENT_ID` and add the deployed app origin to its authorized JavaScript origins.
+- The Super-admin can update the organization's work email domain under **Offices & settings**.
+
 ## Environment
 
-Copy `backend/.env.example` to `backend/.env` and set at least `JWT_SECRET`,
-`DATABASE_URL`, `ALLOWED_EMAIL_DOMAIN` and `CORS_ORIGINS`. Same-origin deployment should leave
-`CORS_ORIGINS` empty. PostgreSQL is recommended for production.
+Copy `backend/.env.example` to `backend/.env` and set `JWT_SECRET` and `DATABASE_URL`.
+`ALLOWED_EMAIL_DOMAIN` is retained for the legacy Venxr migration/bootstrap; organization domains
+are managed in the app. Set `GOOGLE_CLIENT_ID` to enable Google sign-in. Configure the `SMTP_*`
+variables in `backend/.env.example` with a verified sender to deliver employee credentials and
+birthday/work-anniversary reminders. Same-origin deployment should leave `CORS_ORIGINS` empty.
+PostgreSQL is recommended for production. Periodic location samples are foreground-only and require
+each employee's separate consent; the app cannot track location while closed.
 
 More detail:
 

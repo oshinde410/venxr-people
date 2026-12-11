@@ -6,6 +6,7 @@ import {
 import { useAuth } from '../auth/AuthContext'
 import { useApi, useOnline } from '../hooks/useApi'
 import Logo from './Logo'
+import LocationMonitor from './LocationMonitor'
 
 /** Navigation entries, filtered by role. `mobile` puts an item in the bottom tab bar. */
 export function navItems({ isManager, isAdmin, isSuperAdmin }) {
@@ -59,6 +60,7 @@ export default function Layout() {
 
   return (
     <div className="app">
+      <LocationMonitor />
       <header className="topbar">
         <Link to="/" className="brand" aria-label="Venxr People home">
           {isHome ? <Logo size={24} color="#FFFFFF" /> : <ChevronLeft size={22} aria-hidden />}

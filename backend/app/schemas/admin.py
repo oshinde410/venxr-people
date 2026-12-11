@@ -34,9 +34,12 @@ class OfficeGeofenceOut(ORMModel):
 
 class CompanySettingsIO(ORMModel):
     company_name: str = Field(min_length=1, max_length=120)
+    email_domain: str | None = Field(default=None, max_length=253)
     timezone: str = Field(min_length=1, max_length=64)
     max_gps_accuracy_m: int = Field(ge=10, le=1000)
     weekend_days: str = Field(max_length=20)
+    location_check_interval_hours: int = Field(default=2, ge=1, le=8)
+
 
     @field_validator("timezone")
     @classmethod
@@ -48,6 +51,21 @@ class CompanySettingsIO(ORMModel):
             raise ValueError("Unknown timezone")
         return value
 
+    @field_validator("email_domain")
+    @classmethod
+    def normalized_email_domain(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        domain = value.strip().lower().rstrip(".")
+        labels = domain.split(".")
+        if len(labels) < 2 or any(
+            not label or len(label) > 63 or label.startswith("-") or label.endswith("-")
+            or not all(char.isalnum() or char == "-" for char in label)
+            for label in labels
+        ):
+            raise ValueError("Enter a valid company email domain")
+        return domain
+
     @field_validator("weekend_days")
     @classmethod
     def valid_weekend(cls, value: str) -> str:
@@ -55,6 +73,10 @@ class CompanySettingsIO(ORMModel):
         if not all(p.isdigit() and 1 <= int(p) <= 7 for p in parts):
             raise ValueError("Use ISO weekday numbers 1-7, comma separated (6=Sat, 7=Sun)")
         return ",".join(sorted(set(parts)))
+
+
+class LocationMonitoringIn(BaseModel):
+    location_check_interval_hours: int = Field(ge=1, le=8)
 
 
 class HolidayIn(BaseModel):

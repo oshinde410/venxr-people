@@ -7,11 +7,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, UTCDateTime, utcnow
 from app.enums import ExpenseStatus
-from app.models._common import enum_col
+from app.models._common import TenantScoped, enum_col
 from app.models.core import User
 
 
-class ExpenseClaim(Base):
+class ExpenseClaim(TenantScoped, Base):
     __tablename__ = "expense_claims"
     __table_args__ = (CheckConstraint("amount > 0", name="ck_expense_amount"),)
 

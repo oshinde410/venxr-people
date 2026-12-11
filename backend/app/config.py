@@ -15,6 +15,15 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     demo_mode: bool = False
     demo_password: str = ""
+    google_client_id: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_from_name: str = "Venxr People"
+    smtp_starttls: bool = True
+    smtp_ssl: bool = False
 
     # Upload limits
     max_receipt_bytes: int = 5 * 1024 * 1024

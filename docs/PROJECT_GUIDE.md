@@ -52,7 +52,9 @@ button in React is not treated as authorization.
 |   |   |-- env.py
 |   |   |-- script.py.mako
 |   |   `-- versions/
-|   |       `-- 117107b95253_initial_schema.py
+|   |       |-- 117107b95253_initial_schema.py
+|   |       |-- 0dd5422f187f_add_tenant_isolation_and_registrations.py
+|   |       `-- 3af70544c1ac_employee_milestones_and_location_checks.py
 |   |-- app/
 |   |   |-- __init__.py
 |   |   |-- config.py
@@ -101,12 +103,15 @@ button in React is not treated as authorization.
 |   |       |-- calendar.py
 |   |       |-- clock.py
 |   |       |-- employees.py
+|   |       |-- email.py
 |   |       |-- files.py
 |   |       |-- geofence.py
 |   |       |-- hierarchy.py
 |   |       |-- leave.py
 |   |       |-- notify.py
 |   |       |-- ratelimit.py
+|   |       |-- milestones.py
+|   |       |-- scheduler.py
 |   |       `-- settings.py
 |   |-- scripts/
 |   |   |-- __init__.py
@@ -118,6 +123,7 @@ button in React is not treated as authorization.
 |       |-- __init__.py
 |       |-- conftest.py
 |       |-- test_attendance.py
+|       |-- test_employee_milestones.py
 |       |-- test_auth.py
 |       |-- test_demo_seed.py
 |       |-- test_geofence.py
@@ -140,6 +146,7 @@ button in React is not treated as authorization.
     |-- vite.config.js
     |-- public/
     |   |-- favicon.svg
+    |   |-- venxr-logo.png
     |   |-- robots.txt
     |   `-- icons/
     |       |-- apple-touch-icon.png
@@ -160,6 +167,7 @@ button in React is not treated as authorization.
         |   |-- AttendanceCard.jsx
         |   |-- Avatar.jsx
         |   |-- Layout.jsx
+        |   |-- LocationMonitor.jsx
         |   |-- Logo.jsx
         |   |-- MapPreview.jsx
         |   |-- PdfViewer.jsx
@@ -250,14 +258,26 @@ are always derived from timestamps, not a browser counter. An active session lef
 work date is marked missed; the system does not invent an end time and instead supports a
 manager-approved regularisation request.
 
+**Scheduled office checks:** the admin-configured interval defaults to two hours. HR and
+Super-admins can change it from the admin settings page. Employees make a separate opt-in from the
+attendance card or profile. `LocationMonitor.jsx` runs in the app shell, checks status only while
+the document is visible, and requests one browser location fix only when the server says a check is
+due. The API independently enforces the active office session, employee consent and interval. A
+check stores only time, result (`INSIDE`, `OUTSIDE` or `UNKNOWN`) and outside streak; it does not
+store periodic coordinates. Unknown/low-accuracy fixes reset the consecutive-outside count. Three
+valid outside samples in a row create in-app notifications for that organization's HR admins.
+Checks pause when the app is hidden/closed, stop after checkout and cannot prove continuous
+presence; browser timers may be delayed and GPS may be spoofed.
+
 **Map privacy:** Leaflet displays OpenStreetMap tiles and the office-radius overlays. The signed-in
 employee's current-day office punch points are returned by their own `/api/attendance/me/today`
 response; team, manager, history and export responses do not include raw coordinates. Map tile
 requests reveal the approximate map area to OpenStreetMap; the provider is not sent the GPS
-coordinate fields directly. The map is not live tracking.
+coordinate fields directly. Scheduled checks are status-only foreground samples, not live tracking.
 
 **Main implementation:** `frontend/src/hooks/useGeolocation.js`,
-`frontend/src/components/AttendanceCard.jsx`, `frontend/src/components/MapPreview.jsx`,
+`frontend/src/components/AttendanceCard.jsx`, `frontend/src/components/LocationMonitor.jsx`,
+`frontend/src/components/MapPreview.jsx`,
 `backend/app/routers/attendance.py`, `backend/app/services/attendance.py`,
 `backend/app/services/geofence.py`, `backend/app/models/attendance.py`, and the attendance
 schemas.
@@ -270,7 +290,7 @@ admin@example.com` calls the same `services.employees.import_csv()` function, so
 are shared.
 
 Required columns are `email` and `full_name`. Optional columns are `designation`, `department`,
-`manager_email`, `role`, `joining_date`, and `phone`.
+`manager_email`, `role`, `joining_date`, `birth_date`, and `phone`.
 
 The import process:
 
@@ -283,13 +303,29 @@ The import process:
    reports in the CSV.
 4. The operation is all-or-nothing. If any row fails, the transaction is rolled back; valid
    rows are reported as skipped and no temporary passwords are returned as successful output.
-5. New accounts get temporary passwords and must change them at first login. The CLI can write
-   new-account passwords to a caller-selected CSV file; that file contains credentials and must
-   be handled privately and deleted when no longer needed.
+5. New accounts get temporary passwords and must change them at first login. The system attempts
+   to send the credentials by SMTP and reports failures per row. The CLI can write new-account
+   passwords to a caller-selected CSV file; that file contains credentials and must be handled
+   privately and deleted when no longer needed.
 
 The exact import columns are maintained as `CSV_COLUMNS` in `backend/app/services/employees.py`.
 The HTTP template is served by `backend/app/routers/employees.py::import_template`.
 There is no general employee-directory CSV export endpoint.
+
+### 3.3.1 Welcome and milestone emails
+
+`backend/app/services/email.py` sends email through SMTP configured by `SMTP_*` environment
+variables. A verified shared sender is used; tenant HR is Reply-To for employee messages, while
+Super-admin is Reply-To for messages addressed to HR. Employee create, password reset and CSV-created
+accounts attempt an immediate welcome email after the database commit, so mail failure cannot erase
+the account and is reported to the admin.
+
+`backend/app/services/milestones.py` checks birthday and annual joining-date milestones in each
+company timezone and queues an idempotency record in `MilestoneEmail`. `scheduler.py` runs this
+worker every 15 minutes from the FastAPI lifespan. Messages are sent from 09:00 local time, retried
+up to five times and deduplicated by tenant/user/event/year. `MilestoneEmail` stores delivery status,
+not email credentials. SMTP's external side effects cannot be made strictly exactly-once across a
+process crash after provider acceptance.
 
 ### 3.4 CSV exports
 
@@ -378,11 +414,11 @@ and photo rows.
 | File | Main classes/functions | Responsibility |
 |---|---|---|
 | `backend/app/__init__.py` | Package marker | Makes `app` importable as the backend Python package. |
-| `backend/app/config.py` | `Settings.is_production`, `effective_database_url`, `cors_origin_list`; `get_settings()` | Loads `.env`/environment settings, derives PostgreSQL URLs, parses CORS origins, and refuses weak JWT secrets in production. |
-| `backend/app/database.py` | `Base`, `UTCDateTime.process_bind_param()`, `process_result_value()`, `utcnow()`, `make_engine()`, SQLite `_enable_sqlite_fks()`, `get_db()` | Defines the SQLAlchemy base, normalizes timestamps to UTC across SQLite/PostgreSQL, creates the engine/session factory, enables SQLite foreign keys, and yields/cleans up request DB sessions. |
+| `backend/app/config.py` | `Settings.is_production`, `effective_database_url`, `cors_origin_list`; `get_settings()` | Loads `.env`/environment settings including SMTP, derives PostgreSQL URLs, parses CORS origins, and refuses weak JWT secrets in production. |
+| `backend/app/database.py` | `Base`, `UTCDateTime.process_bind_param()`, `process_result_value()`, `utcnow()`, `make_engine()`, SQLite `_enable_sqlite_fks()`, `_scope_tenant_queries()`, `_set_and_validate_tenant()`, `get_db()` | Defines the SQLAlchemy base, normalizes timestamps, creates the engine/session factory, enforces organization-scoped ORM reads/writes, enables SQLite foreign keys, and yields/cleans up request DB sessions. |
 | `backend/app/deps.py` | `_unauthorized()`, `get_user_allow_password_change()`, `get_current_user()`, `require_roles()` and its `checker()` | Validates bearer tokens against live user state and exposes role guards (`require_admin`, `require_super_admin`, `require_manager_or_admin`). |
 | `backend/app/enums.py` | Role/status enums | Central set of database/API values shared by models, schemas and services, avoiding mismatched free-form strings. |
-| `backend/app/main.py` | `security_headers()`, `unhandled_error()`, `health()`, `spa()` | Creates FastAPI, configures security headers/CORS/error handling, includes routers, checks DB health, and serves the built SPA/static assets with cache rules. |
+| `backend/app/main.py` | `lifespan()`, `security_headers()`, `unhandled_error()`, `health()`, `spa()` | Creates FastAPI, starts/stops the milestone scheduler, configures security headers/CORS/error handling, includes routers, checks DB health, and serves the built SPA/static assets. |
 | `backend/app/security.py` | `hash_password()`, `verify_password()`, `generate_temp_password()`, `create_access_token()`, `decode_access_token()` | Password hashing and JWT lifecycle. |
 
 #### Database models
@@ -392,8 +428,8 @@ tables. `_common.py::enum_col()` builds a consistent SQLAlchemy enum column.
 
 | File | Model classes | What the records represent |
 |---|---|---|
-| `models/core.py` | `CompanySettings`, `Department`, `User`, `Office`, `Holiday`, `Notification`, `AuditLog`, `StoredFile` | Company configuration; employee accounts/org references; office coordinates/radii; non-working dates; user notifications and audit events; database-backed file bytes. `User.is_admin` is a role convenience property. |
-| `models/attendance.py` | `AttendanceSession`, `RegularisationRequest` | A person's check-in/out interval and captured office-mode coordinates; missed-punch correction requests. A partial unique index enforces one active session per user. |
+| `models/core.py` | `Organization`, `CompanySettings`, `Department`, `User`, `Office`, `Holiday`, `Notification`, `AuditLog`, `MilestoneEmail`, `StoredFile` | Organization settings (including monitoring interval), profiles, office fences, notifications/audit, milestone delivery ledger and database-backed files. Company-owned models inherit `TenantScoped`. |
+| `models/attendance.py` | `AttendanceSession`, `LocationCheck`, `RegularisationRequest` | Punch interval and office-mode coordinates; periodic status/time-only location results; missed-punch correction requests. |
 | `models/requests.py` | `LeaveType`, `LeaveBalance`, `LeaveRequest`, `WfhRequest`, `WfhDate` | Leave policy and balances, leave request/decision lifecycle, WFH requests and the individual dates in a request. |
 | `models/expenses.py` | `ExpenseClaim` | Expense amount, date, category, receipt reference and approval/payment state. |
 | `models/policies.py` | `PolicyDocument`, `PolicyVersion`, `PolicyAcknowledgement` | Policy metadata, immutable file/version history and acknowledgement by each employee. `PolicyDocument.current_version` selects the active/latest version. |
@@ -409,9 +445,9 @@ returning ORM objects or unvalidated dictionaries.
 |---|---|---|
 | `schemas/__init__.py` | Package marker | Groups API schemas. |
 | `schemas/common.py` | `ORMModel`, `UserBrief`, `UserOut`, `Message`; `UserBrief.of()`, `UserOut.of()` | Shared employee-safe output objects, ORM serialization and simple success messages. |
-| `schemas/auth.py` | `LoginIn`, `TokenOut`, `ChangePasswordIn` | Login/token and password-change contracts. |
-| `schemas/admin.py` | Office, company-setting and holiday schemas; timezone/weekend validators | Admin payload validation for offices, geofence radii, company settings and holidays. |
-| `schemas/attendance.py` | `PositionIn`, `CheckInIn`, `CheckOutIn`, `SessionOut`, `AttendanceLocationOut`, `TodayOut`, `DaySummary`, `TeamRow`, `TeamDayOut`, regularisation schemas | GPS input validation, attendance response serialization, and the separate self-only current-day location-point shape. `PositionIn.finite()` rejects non-finite numbers; `SessionOut.of()` deliberately omits raw coordinates. |
+| `schemas/auth.py` | `LoginIn`, `TokenOut`, `ChangePasswordIn`, registration/company-registration and Google identity schemas | Login/token and password-change contracts; public signup, organization setup and Google sign-in payloads. |
+| `schemas/admin.py` | Office, company-setting, monitoring-interval and holiday schemas; timezone/weekend validators | Admin validation, including a separate 1–8 hour interval update allowed for HR and Super-admin. |
+| `schemas/attendance.py` | `PositionIn`, `CheckInIn`, `CheckOutIn`, `LocationMonitorOut`, `LocationCheckIn`, `LocationCheckOut`, `SessionOut`, `AttendanceLocationOut`, `TodayOut`, `DaySummary`, `TeamRow`, `TeamDayOut`, regularisation schemas | GPS input, foreground check scheduling/results and attendance serialization. Periodic samples are not serialized with coordinates. |
 | `schemas/employees.py` | Employee create/update/profile/import/department schemas | Employee validation plus per-row and overall CSV import results. |
 | `schemas/requests.py` | Leave/WFH request, decision, balance and calendar schemas | Leave/WFH API contracts; validators enforce valid dates, half-day choices and request requirements. `LeaveRequestOut.of()` and `WfhRequestOut.of()` adapt ORM objects. |
 
@@ -425,6 +461,9 @@ returning ORM objects or unvalidated dictionaries.
 | `services/calendar.py` | `daterange()`, `holiday_dates()`, `working_days()`, `leave_days()`, `approved_wfh_dates()`, `has_approved_wfh()`, `approved_leave_on()` | Shared company-calendar calculations used by leave, WFH and attendance checks. |
 | `services/clock.py` | `now_utc()`, `company_tz()`, `local_date()`, `today_local()` | UTC clock plus conversion to the configured company work date/timezone. Tests freeze `now_utc()`. |
 | `services/employees.py` | `check_email_domain()`, `check_role_change_allowed()`, `find_by_email()`, `get_or_create_department()`, `create_employee()`, `import_csv()` | Shared account creation, admin-role protection, department handling and transactional CSV import. |
+| `services/email.py` | `email_configured()`, `send_email()`, `tenant_email_identity()`, `send_employee_credentials()` | SMTP transport, verified sender configuration, company-admin Reply-To selection and welcome messages. |
+| `services/milestones.py` | `process_milestone_emails()`, `_queue_today()`, `_send_milestone()` | Tenant-timezone birthday/anniversary queueing, deduplication and bounded delivery retries. |
+| `services/scheduler.py` | `start_scheduler()`, `stop_scheduler()` | Starts/stops the 15-minute milestone worker with the FastAPI application lifespan. |
 | `services/files.py` | `_looks_like()`, `save_upload()`, `file_response()` | File type/signature/size checks, database storage and private file responses. |
 | `services/geofence.py` | `OfficePoint`, `GeofenceResult`, `haversine_m()`, `is_valid_coordinate()`, `evaluate_geofence()`, `_human_distance()` | Pure, database-independent coordinate and radius calculations. Pure functions make GPS edge cases easy to test. |
 | `services/hierarchy.py` | `admin_user_ids()`, `manager_chain_ids()`, `subordinate_ids()`, `direct_report_ids()`, `is_manager_of()`, `can_view_user()`, `can_approve_for()`, `ensure_can_approve()`, `visible_user_ids()`, `would_create_cycle()`, `set_manager()` | Traverses and validates manager/reporting relationships; central permission rules prevent cross-team data access and manager cycles. |
@@ -441,11 +480,11 @@ They are included by `app/main.py`; `/api/docs` is generated from these route de
 | File / prefix | Main handlers and role |
 |---|---|
 | `routers/__init__.py` | Package marker for router modules. |
-| `routers/auth.py` — `/api/auth` | `login`, `me`, `change_password`, `logout`, `give_location_consent`, `withdraw_location_consent`; authentication, forced password change and location-consent lifecycle. |
+| `routers/auth.py` — `/api/auth` | `login`, `register`, `register_company`, registration approval/rejection handlers, `google_config`, `google_login`, `me`, `change_password`, `logout`, attendance and periodic-monitoring consent handlers; onboarding, approval and authentication. |
 | `routers/employees.py` — `/api/employees` | `_entry`, `_get_user_or_404`, `list_employees`, `import_template`, `import_employees`, `update_my_profile`, `upload_my_photo`, `get_profile`, `get_photo`, `create`, `update`, `reset_password`, `upload_photo`; directory/profile, CSV template/import and HR account management. |
 | `routers/organisation.py` — departments/org | `list_departments`, `create_department`, `rename_department`, `delete_department`, `org_chart`, `my_team`, `set_reporting_line`; departments and manager/report graph APIs. |
-| `routers/admin.py` — offices/settings/holidays/audit | `list_offices`, `office_geofences`, `office_names`, `create_office`, `update_office`, `read_settings`, `update_settings`, `list_holidays`, `add_holiday`, `delete_holiday`, `audit_logs`; office writes and company settings are Super-admin-restricted where required. `office_geofences` is authenticated because employee maps need active office geometry. |
-| `routers/attendance.py` — `/api/attendance` | `_leave_label`, `_today_payload`, `do_check_in`, `do_check_out`, `my_today`, `_validate_range`, `_history`, `my_history`, `user_history`, `_team_users`, `team_day`, `export_csv`, `request_regularisation`, `my_regularisations`, `pending_regularisations`, `_decide_regularisation`, `approve_regularisation`, `reject_regularisation`; self attendance, team summaries, export and missed-punch workflow. `_today_payload` is the only API response that carries current-day personal map points, for its authenticated owner. |
+| `routers/admin.py` — offices/settings/holidays/audit | `list_offices`, `office_geofences`, `office_names`, `create_office`, `update_office`, `read_settings`, `update_settings`, `update_location_monitoring`, `list_holidays`, `add_holiday`, `delete_holiday`, `audit_logs`; interval updates are HR/Super-admin; broader settings and office changes remain Super-admin-only. |
+| `routers/attendance.py` — `/api/attendance` | `_leave_label`, `_today_payload`, `do_check_in`, `do_check_out`, `location_monitor_status`, `record_location_check`, `_active_monitor_session`, `_monitor_schedule`, `my_today`, history/team/export and regularisation handlers; punch flow, server-enforced sampling and attendance views. `_today_payload` carries current-day personal map points only to their owner. |
 | `routers/leave.py` — `/api/leave` | `_leave_type_or_404`, `list_types`, `create_type`, `update_type`, `_balances`, `my_balances`, `user_balances`, `set_balance`, `count_days`, `apply`, `my_requests`, `pending`, `_decide`, `approve`, `reject`, `cancel`, `team_calendar`; leave types, working-day counts, balances, applications and approval flow. |
 | `routers/wfh.py` — `/api/wfh` | `_fmt_dates`, `request_wfh`, `my_requests`, `pending`, `_decide`, `approve`, `reject`, `cancel`; multi-date WFH requests and manager/HR decisions. |
 | `routers/expenses.py` — `/api/expenses` | `ExpenseOut.of()`, `_claim_or_404`, `categories`, `submit`, `my_claims`, `pending`, `_filtered`, `all_claims`, `export`, `receipt`, `approve`, `reject`, `mark_paid`; receipt-backed claims and submitted -> approved -> paid/rejected lifecycle. |
@@ -476,6 +515,7 @@ They are included by `app/main.py`; `/api/docs` is generated from these route de
 | `backend/tests/conftest.py` | Fixtures for isolated DB, FastAPI test client, frozen clock, employee/org fixtures, office and auth headers. |
 | `backend/tests/test_auth.py` | Login, token revocation, role guards, profile privacy, reporting-line checks and employee CSV import/rollback tests. |
 | `backend/tests/test_attendance.py` | Office/WFH check-in/out, geofence errors, time calculation, missed punches, role-scoped team data, CSV export and privacy checks. |
+| `backend/tests/test_employee_milestones.py` | Employee welcome-email delivery/failure, birthday/work-anniversary outbox deduplication and admin interval permissions. |
 | `backend/tests/test_demo_seed.py` | Demo-seed production safeguards, password configuration and idempotence/empty-database behavior. |
 | `backend/tests/test_geofence.py` | Haversine known distances, boundary behavior, accuracy/coordinate errors and multiple-office selection. |
 | `backend/tests/test_leave_wfh.py` | Leave balances/approvals/overlap rules, WFH request approval and attendance integration. |
@@ -496,11 +536,12 @@ They are included by `app/main.py`; `/api/docs` is generated from these route de
 | `frontend/src/auth/AuthContext.jsx` | `ROLE_LABELS`, `AuthProvider`, `useAuth` | Holds current user/session state, login/logout/password-change handling and derived role flags. |
 | `frontend/src/hooks/useApi.js` | `useApi`, `useNow`, `useOnline` | Reusable loading/error/reload API hook, clock tick for live counters and online/offline state. |
 | `frontend/src/hooks/useGeolocation.js` | `explainGeoError`, `useGeolocation` | One-shot high-accuracy browser location acquisition, best-fix selection, cleanup and user-readable geolocation errors. |
-| `frontend/src/components/AttendanceCard.jsx` | `AttendanceCard`, `doCheckIn`, `startCheckIn`, `confirmCheckIn`, `giveConsent`, `doCheckOut` | Dashboard/attendance punch card, current-day map, status/timer, location-consent dialogs and API punch actions. |
+| `frontend/src/components/AttendanceCard.jsx` | `AttendanceCard`, `doCheckIn`, `startCheckIn`, `confirmCheckIn`, `giveConsent`, `giveMonitoringConsent`, `doCheckOut` | Punch card/map, timers, separate attendance and periodic-location consent, and API punch actions. |
+| `frontend/src/components/LocationMonitor.jsx` | `LocationMonitor` | App-shell foreground polling and due GPS samples; pauses when hidden/offline and never runs after checkout. |
 | `frontend/src/components/MapPreview.jsx` | `coordinate`, `MapPreview` | Leaflet map with OSM tiles, office center/radius, personal attendance markers, fit-bounds logic and labels. Also reused by office settings. |
 | `frontend/src/components/Layout.jsx` | `navItems`, `Layout` | Role-filtered navigation, responsive mobile tabs, notifications header and page shell. |
 | `frontend/src/components/Avatar.jsx` | `Avatar`, `clearAvatarCache()` | Profile image/initials display and cache invalidation after photo changes. |
-| `frontend/src/components/Logo.jsx` | `Logo` | Small reusable SVG brand mark. |
+| `frontend/src/components/Logo.jsx` | `Logo` | Reusable image component for the supplied curved mark, with a white variant for dark backgrounds. |
 | `frontend/src/components/PdfViewer.jsx` | `PdfViewer` | Fetches and renders policy PDF pages in-browser using PDF.js. |
 | `frontend/src/components/Toast.jsx` | `ToastProvider`, `useToast` | App-wide transient success/error messages. |
 | `frontend/src/components/icons.jsx` | `BADGE_ICONS`, `BadgeIcon` | Maps stored badge icon names to safe Lucide icons. |
@@ -516,7 +557,7 @@ promoted into `components/` or `hooks/`.
 | File | Components/functions | Page purpose |
 |---|---|---|
 | `pages/Home.jsx` | `PendingApprovals`, `TeamToday`, `Home` | Dashboard greeting, `AttendanceCard`, leave/WFH shortcuts, manager summaries and highlights. |
-| `pages/Login.jsx` | `Login`, `submit` | Sign-in form and API login. |
+| `pages/Login.jsx` | `Login`, `loadGoogleIdentity`, `finishGoogleSignIn`, `submit`, `changeMode` | Password sign-in, employee account requests, first Super-admin/company registration, and optional Google Identity Services sign-in. |
 | `pages/ChangePassword.jsx` | `ChangePassword`, field setter, `submit` | Mandatory temporary-password replacement. |
 | `pages/Attendance.jsx` | `localInputValue`, `RegularisationModal`, `Attendance`, `refresh` | Attendance history and employee missed-punch correction. |
 | `pages/Leave.jsx` | `ApplyLeave`, `Leave`, `cancel`, `activeTypes` | Leave balance/request list, application form and cancellation. |
@@ -524,7 +565,7 @@ promoted into `components/` or `hooks/`.
 | `pages/Approvals.jsx` | `DecisionModal`, `RequestCard`, `Approvals`, `reloadAll`, `decide`, `openReceipt` | Consolidated manager/HR queues for leave, WFH, expense, attendance and badge decisions. |
 | `pages/Team.jsx` | `MemberHistory`, `DayView`, `LeaveCalendar`, `Team`, shift/export handlers | Team attendance, per-person history, manager CSV export and leave calendar. |
 | `pages/People.jsx` | `buildTree`, `OrgNode`, `People`, `toggle` | Builds and expands a reporting-line tree from directory data. |
-| `pages/Profile.jsx` | `MyPrivacy`, `Profile`, `savePhone`, `uploadPhoto`, `withdraw` | Employee profile and privacy/location-consent settings. |
+| `pages/Profile.jsx` | `MyPrivacy`, `Profile`, `saveProfile`, `setMonitoringConsent`, `uploadPhoto`, `withdraw` | Employee birth date, contact details, photo and separate attendance/monitoring consent controls. |
 | `pages/Notifications.jsx` | `Notifications`, `markAll`, `open` | Read/unread notification inbox. |
 | `pages/More.jsx` | `More` | Mobile navigation for links not shown in the bottom tab bar. |
 | `pages/Badges.jsx` | `GiveBadge`, `ManageBadges`, `AwardList`, `Badges` | Peer recognition, badge administration and award feed. |
@@ -532,9 +573,9 @@ promoted into `components/` or `hooks/`.
 | `pages/Policies.jsx` | `UploadPolicy`, `PolicyList`, `AckReport`, `PolicyDetail` | Policy catalogue, PDF/version viewing, acknowledgements and HR report. |
 | `pages/Goals.jsx` | `GoalForm`, `GoalCard`, `Goals` | Create/agree/update/drop goals and view team goals by permission. |
 | `pages/Appraisals.jsx` | `Rating`, `AppraisalDetail`, `AppraisalList`, `CycleAdmin`, `Appraisals` | Review cycles, self reviews, manager ratings and cycle administration. |
-| `pages/admin/Employees.jsx` | `Employees`, create/edit/import/reset-password/department handlers | HR employee CRUD, department assignment and CSV import. |
+| `pages/admin/Employees.jsx` | `Employees`, registration approval/rejection, create/edit/import/reset-password/department handlers | Pending account decisions, HR employee CRUD including birth/joining dates, welcome-email status, departments and CSV import. |
 | `pages/admin/LeaveSetup.jsx` | `LeaveSetup`, form setters, `openCreate`, `openEdit`, `saveType`, `setAllocated` | Configure leave types and balances. |
-| `pages/admin/Settings.jsx` | `Settings`, `setSetting`, `openOffice`, `saveSettings`, `useLocation`, `saveOffice`, holiday handlers | Office coordinates/radius map editor, company settings, holidays and audit log. |
+| `pages/admin/Settings.jsx` | `Settings`, `setSetting`, `saveLocationInterval`, `openOffice`, `saveSettings`, `useLocation`, `saveOffice`, holiday handlers | HR-editable monitoring interval, company settings, office coordinates/radius map, holidays and audit log. |
 
 ### 5.6 Frontend styles and public assets
 
@@ -546,12 +587,13 @@ promoted into `components/` or `hooks/`.
 | `frontend/src/styles/layout.css` | App shell, navigation, responsive sidebar and mobile bottom bar. |
 | `frontend/src/styles/attendance.css` | Punch card, attendance/history calendar and Leaflet map presentation. |
 | `frontend/public/favicon.svg` | Browser tab/favicon artwork. |
+| `frontend/public/venxr-logo.png` | Transparent PNG converted from the supplied curved logo; used by the app and favicon. |
 | `frontend/public/robots.txt` | Crawler policy for the deployed site. |
 | `frontend/public/icons/apple-touch-icon.png` | iOS home-screen icon. |
 | `frontend/public/icons/icon-192.png` | Standard PWA icon at 192 px. |
 | `frontend/public/icons/icon-512.png` | Standard PWA icon at 512 px. |
 | `frontend/public/icons/maskable-512.png` | Android/adaptive maskable PWA icon. |
-| `frontend/scripts/make_icons.py` | Generates white-background PWA icons with the navy eight-ray Venxr mark using Python's standard library. |
+| `frontend/scripts/make_icons.py` | Reads the transparent logo PNG and generates matching white-background PWA icons using Python's standard library. |
 | `frontend/src/utils/format.js` | `splitMinutes`, `formatMinutes`, `formatWorkDuration`, `humanMinutes`, time/date/currency/day formatting, initials, greeting and status labels. Centralizes display formatting so pages agree. |
 | `frontend/src/utils/format.test.js` | Focused tests for time, work-duration, currency and status formatting. |
 

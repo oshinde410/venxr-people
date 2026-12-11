@@ -62,6 +62,12 @@
 .auth-brand { color: var(--white); text-align: center; margin-bottom: var(--s4); }
 .auth-brand .brand-name { font-size: 26px; }
 .auth-brand p { color: var(--sky); margin-top: 4px; font-size: 14px; }
+.auth-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 12px; background: var(--lavender); }
+.auth-tabs button { border: 0; border-radius: 9px; padding: 9px 5px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.auth-tabs button[aria-selected="true"] { background: var(--white); color: var(--navy); box-shadow: var(--shadow-card); }
+.auth-google { min-height: 40px; display: flex; justify-content: center; }
+.auth-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
+.auth-divider::before, .auth-divider::after { content: ''; height: 1px; flex: 1; background: var(--border); }
 
 .grid-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--s2); }
 

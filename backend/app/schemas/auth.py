@@ -1,6 +1,7 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.schemas.common import UserOut
+from app.enums import Role
 
 
 class LoginIn(BaseModel):
@@ -17,3 +18,47 @@ class TokenOut(BaseModel):
 class ChangePasswordIn(BaseModel):
     current_password: str = Field(min_length=1, max_length=200)
     new_password: str = Field(min_length=8, max_length=200)
+
+
+class RegisterIn(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=120)
+    password: str = Field(min_length=8, max_length=200)
+    requested_role: Role = Role.EMPLOYEE
+
+    @field_validator("requested_role")
+    @classmethod
+    def public_roles_only(cls, value: Role) -> Role:
+        if value == Role.SUPER_ADMIN:
+            raise ValueError("The first Super-admin is created during company setup")
+        return value
+
+
+class RegisterCompanyIn(BaseModel):
+    company_name: str = Field(min_length=2, max_length=120)
+    full_name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=200)
+
+
+class GoogleCredentialIn(BaseModel):
+    credential: str = Field(min_length=1, max_length=8192)
+
+
+class GoogleAuthResult(BaseModel):
+    pending_approval: bool
+    access_token: str | None = None
+    user: UserOut | None = None
+    message: str
+
+
+class RegistrationOut(BaseModel):
+    id: int
+    email: EmailStr
+    full_name: str
+    requested_role: Role
+    created_at: str
+
+
+class RejectRegistrationIn(BaseModel):
+    reason: str = Field(min_length=2, max_length=500)

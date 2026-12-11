@@ -13,7 +13,7 @@ export default defineConfig({
       manifest: {
         name: 'Venxr People',
         short_name: 'Venxr People',
-        description: 'Attendance, leave, WFH, expenses and more for Venxr employees.',
+        description: 'Attendance, leave, WFH, expenses and more for your organization.',
         theme_color: '#050545',
         background_color: '#F8F9FD',
         display: 'standalone',

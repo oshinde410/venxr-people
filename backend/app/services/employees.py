@@ -7,20 +7,25 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.enums import ADMIN_ROLES, Role
-from app.models import Department, User
+from app.models import Department, Organization, User
 from app.schemas.employees import ImportResult, ImportRowResult
 from app.security import generate_temp_password, hash_password
 from app.services import hierarchy
 from app.services.notify import audit
+from app.services.email import EmailDeliveryError, send_employee_credentials
 
-CSV_COLUMNS = ["email", "full_name", "designation", "department", "manager_email", "role", "joining_date", "phone"]
+CSV_COLUMNS = [
+    "email", "full_name", "designation", "department", "manager_email", "role",
+    "joining_date", "birth_date", "phone",
+]
 
 
-def check_email_domain(email: str) -> None:
-    domain = get_settings().allowed_email_domain.strip().lower()
-    if domain and not email.lower().endswith("@" + domain):
+def check_email_domain(db: Session, email: str) -> None:
+    tenant_id = db.info.get("tenant_id")
+    organization = db.get(Organization, tenant_id) if tenant_id is not None else None
+    domain = organization.email_domain.lower() if organization and organization.email_domain else ""
+    if domain and email.lower().rsplit("@", 1)[-1] != domain:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Only @{domain} email addresses can be added")
 
 
@@ -50,14 +55,15 @@ def get_or_create_department(db: Session, name: str | None) -> Department | None
 def create_employee(db: Session, actor: User | None, *, email: str, full_name: str, role: Role = Role.EMPLOYEE,
                     designation: str | None = None, department_id: int | None = None,
                     joining_date: date | None = None, phone: str | None = None,
+                    birth_date: date | None = None,
                     password: str | None = None) -> tuple[User, str]:
     email = email.strip().lower()
-    check_email_domain(email)
+    check_email_domain(db, email)
     if find_by_email(db, email):
         raise HTTPException(status.HTTP_409_CONFLICT, f"An employee with email {email} already exists")
     temp_password = password or generate_temp_password()
     user = User(email=email, full_name=full_name.strip(), role=role, designation=designation,
-                department_id=department_id, joining_date=joining_date, phone=phone,
+                department_id=department_id, joining_date=joining_date, birth_date=birth_date, phone=phone,
                 password_hash=hash_password(temp_password), must_change_password=True)
     db.add(user)
     db.flush()
@@ -92,10 +98,14 @@ def import_csv(db: Session, actor: User, content: bytes) -> ImportResult:
         try:
             if not email or "@" not in email:
                 raise ValueError("Missing or invalid email")
+            check_email_domain(db, email)
             if not row.get("full_name"):
                 raise ValueError("Missing full_name")
             role = Role(row["role"].upper()) if row.get("role") else Role.EMPLOYEE
             joining = date.fromisoformat(row["joining_date"]) if row.get("joining_date") else None
+            birth_date = date.fromisoformat(row["birth_date"]) if row.get("birth_date") else None
+            if birth_date and birth_date > date.today():
+                raise ValueError("Birth date cannot be in the future")
             check_role_change_allowed(actor, role)
             dept = get_or_create_department(db, row.get("department"))
             existing = find_by_email(db, email)
@@ -104,6 +114,7 @@ def import_csv(db: Session, actor: User, content: bytes) -> ImportResult:
                 existing.designation = row.get("designation") or existing.designation
                 existing.department_id = dept.id if dept else existing.department_id
                 existing.joining_date = joining or existing.joining_date
+                existing.birth_date = birth_date or existing.birth_date
                 existing.phone = row.get("phone") or existing.phone
                 if row.get("role"):
                     check_role_change_allowed(actor, role, existing)
@@ -114,7 +125,7 @@ def import_csv(db: Session, actor: User, content: bytes) -> ImportResult:
                 user, temp = create_employee(
                     db, actor, email=email, full_name=row["full_name"], role=role,
                     designation=row.get("designation") or None, department_id=dept.id if dept else None,
-                    joining_date=joining, phone=row.get("phone") or None)
+                    joining_date=joining, birth_date=birth_date, phone=row.get("phone") or None)
                 users_by_email[email] = user
                 results.append(ImportRowResult(row=index, email=email, status="created", temporary_password=temp))
         except (ValueError, HTTPException) as exc:
@@ -152,5 +163,15 @@ def import_csv(db: Session, actor: User, content: bytes) -> ImportResult:
 
     audit(db, actor, "employee.imported", "user", None, {"rows": len(rows)})
     db.commit()
+    for result in results:
+        if result.status != "created":
+            continue
+        employee = users_by_email[result.email]
+        try:
+            send_employee_credentials(db, employee, result.temporary_password or "")
+            result.email_sent = True
+        except EmailDeliveryError as exc:
+            result.email_sent = False
+            result.message = str(exc)
     return ImportResult(created=sum(r.status == "created" for r in results),
                         updated=sum(r.status == "updated" for r in results), errors=0, rows=results)

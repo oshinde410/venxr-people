@@ -9,11 +9,15 @@ PostgreSQL database expires after 30 days. It is not suitable for company go-liv
 
 1. Push this repository to a private GitHub repository in your own account or organization.
 2. In Render, choose **New → Blueprint**, connect that repository, and select `render.yaml`.
-3. Review the resources and costs before applying. Enter `ALLOWED_EMAIL_DOMAIN` when prompted.
+3. Review the resources and costs before applying. `ALLOWED_EMAIL_DOMAIN` is optional and is only
+   used to migrate/bootstrap the existing Venxr tenant; new organization domains are set in the app.
    The blueprint sets `JWT_SECRET` to a generated secret and links `DATABASE_URL` to its Postgres
    service; never put secrets in `render.yaml` or source control.
-4. Wait for the service deploy to complete and check `https://<service>.onrender.com/api/health`.
-5. To use the fictional demo accounts instead of creating a real Super-admin, follow the
+4. To enable Google sign-in, set `GOOGLE_CLIENT_ID` in the service environment and add the exact
+   HTTPS application origin to the Google Identity Services Web client's authorized JavaScript
+   origins. Leave it unset to disable Google sign-in.
+5. Wait for the service deploy to complete and check `https://<service>.onrender.com/api/health`.
+6. To use the fictional demo accounts instead of creating a real Super-admin, follow the
    **Demo-only logins** section below. Otherwise, bootstrap the initial Super-admin. Free web
    instances do not provide shell access, so run this once from a trusted local terminal. Copy the
    database's **external** connection string into `DATABASE_URL` locally; do not send it in chat or
@@ -28,8 +32,40 @@ PostgreSQL database expires after 30 days. It is not suitable for company go-liv
    Remove-Item Env:DATABASE_URL
    ```
 
-6. Sign in, change the temporary password, set the verified office geofence and import real
-   employee data. Then perform the phone tests in `MANUAL_TEST_CHECKLIST.md`.
+7. Sign in, change the temporary password, set the verified office geofence and import real
+   employee data. For a new organization, register it from the sign-in page; the creator becomes
+   its first Super-admin. Set the work email domain in **Offices & settings**. New users can then
+   request accounts with that domain, and company HR/Super-admins approve those requests in
+   **Employees → Registration requests**. Then perform the phone tests in `MANUAL_TEST_CHECKLIST.md`.
+
+## Email delivery and scheduled location checks
+
+Configure these environment variables on the backend deployment to deliver employee welcome
+messages, birthday reminders and work-anniversary reminders:
+
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`
+- `SMTP_FROM_EMAIL` and `SMTP_FROM_NAME` (the sender address must be verified with the provider)
+- `SMTP_STARTTLS=true` for typical port 587 providers; use `SMTP_SSL=true` and
+  `SMTP_STARTTLS=false` for implicit TLS providers such as port 465
+
+Keep SMTP credentials in the hosting provider's secret environment, never in source control or chat.
+Each tenant's HR address is used as Reply-To for employee messages; messages to HR use a
+Super-admin address as Reply-To. If delivery is not configured or fails, employee creation still
+succeeds but the UI reports that the welcome email was not sent and presents the temporary password
+to the admin. CSV imports report delivery errors per created row.
+
+The app checks milestone dates in each organization's configured timezone and starts sending from
+09:00 local time. The database ledger prevents routine duplicate sends and retries delivery up to
+five times. As with ordinary SMTP delivery, a process crash after a mail provider accepts a message
+but before the ledger is marked sent can rarely result in a duplicate; use a provider with delivery
+idempotency if strict exactly-once mail is required.
+
+HR admins and Super-admins set the 1–8 hour location-check interval under **Holidays & audit** or
+**Offices & settings**. Employees must separately opt in. Samples are taken only while an office
+session is active and the authenticated PWA is open and visible. They pause when the app is hidden
+or closed, and stop after check-out. Browser suspension, permission denial, inaccurate GPS and
+spoofing mean the samples cannot prove continuous presence. No periodic coordinates are retained;
+only timestamp/result status is recorded.
 
 ## Demo-only logins
 
@@ -71,7 +107,9 @@ Before deployment, set:
 - `ENVIRONMENT=production`
 - `JWT_SECRET` with at least 32 random characters
 - `DATABASE_URL`
-- `ALLOWED_EMAIL_DOMAIN`
+- `GOOGLE_CLIENT_ID` (optional; required only for Google sign-in)
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`,
+  `SMTP_FROM_NAME`, `SMTP_STARTTLS`, `SMTP_SSL` (optional; required for mail delivery)
 - `CORS_ORIGINS=` for same-origin hosting
 
 Deploy with HTTPS. The browser geolocation API is unavailable over insecure HTTP. Paid Render

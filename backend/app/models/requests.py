@@ -9,23 +9,26 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, UTCDateTime, utcnow
 from app.enums import HalfDaySession, RequestStatus
-from app.models._common import enum_col
+from app.models._common import TenantScoped, enum_col
 from app.models.core import User
 
 
-class LeaveType(Base):
+class LeaveType(TenantScoped, Base):
     __tablename__ = "leave_types"
-    __table_args__ = (CheckConstraint("annual_quota >= 0", name="ck_leave_types_quota"),)
+    __table_args__ = (
+        CheckConstraint("annual_quota >= 0", name="ck_leave_types_quota"),
+        UniqueConstraint("tenant_id", "code", name="uq_leave_type_tenant_code"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(10), unique=True)  # e.g. CL, SL, EL
+    code: Mapped[str] = mapped_column(String(10))  # e.g. CL, SL, EL
     name: Mapped[str] = mapped_column(String(60))
     annual_quota: Mapped[Decimal] = mapped_column(Numeric(5, 1))
     allow_half_day: Mapped[bool] = mapped_column(Boolean, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-class LeaveBalance(Base):
+class LeaveBalance(TenantScoped, Base):
     """Allocated and used days per person, leave type and calendar year.
 
     Pending days are computed from PENDING requests (not stored) to avoid drift.
@@ -47,7 +50,7 @@ class LeaveBalance(Base):
     leave_type: Mapped[LeaveType] = relationship(lazy="joined")
 
 
-class LeaveRequest(Base):
+class LeaveRequest(TenantScoped, Base):
     __tablename__ = "leave_requests"
     __table_args__ = (
         CheckConstraint("end_date >= start_date", name="ck_leave_dates"),
@@ -74,7 +77,7 @@ class LeaveRequest(Base):
     leave_type: Mapped[LeaveType] = relationship(lazy="joined")
 
 
-class WfhRequest(Base):
+class WfhRequest(TenantScoped, Base):
     __tablename__ = "wfh_requests"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -93,7 +96,7 @@ class WfhRequest(Base):
     )
 
 
-class WfhDate(Base):
+class WfhDate(TenantScoped, Base):
     """One requested WFH date. Lets a request cover non-consecutive days."""
 
     __tablename__ = "wfh_dates"

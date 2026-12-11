@@ -11,6 +11,7 @@ import argparse
 
 from app.database import SessionLocal
 from app.enums import Role
+from app.models import Organization
 from app.services.employees import create_employee, find_by_email
 from scripts._common import ensure_defaults
 
@@ -22,6 +23,10 @@ def main() -> None:
     args = parser.parse_args()
 
     with SessionLocal() as db:
+        organization = db.get(Organization, 1)
+        if organization is None:
+            raise SystemExit("Run database migrations before bootstrapping the first admin.")
+        db.info["tenant_id"] = organization.id
         created = ensure_defaults(db)
         existing = find_by_email(db, args.email)
         if existing:

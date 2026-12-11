@@ -5,10 +5,11 @@ from sqlalchemy import Date, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, UTCDateTime, utcnow
+from app.models._common import TenantScoped
 from app.models.core import User
 
 
-class PolicyDocument(Base):
+class PolicyDocument(TenantScoped, Base):
     __tablename__ = "policy_documents"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -27,7 +28,7 @@ class PolicyDocument(Base):
         return self.versions[0] if self.versions else None
 
 
-class PolicyVersion(Base):
+class PolicyVersion(TenantScoped, Base):
     __tablename__ = "policy_versions"
     __table_args__ = (UniqueConstraint("policy_id", "version_no", name="uq_policy_version"),)
 
@@ -44,7 +45,7 @@ class PolicyVersion(Base):
     uploaded_by: Mapped[User | None] = relationship(lazy="joined")
 
 
-class PolicyAcknowledgement(Base):
+class PolicyAcknowledgement(TenantScoped, Base):
     __tablename__ = "policy_acknowledgements"
     __table_args__ = (UniqueConstraint("version_id", "user_id", name="uq_policy_ack"),)
 

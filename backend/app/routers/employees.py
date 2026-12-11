@@ -19,6 +19,7 @@ from app.services import hierarchy
 from app.services.employees import (
     CSV_COLUMNS, check_role_change_allowed, create_employee, import_csv,
 )
+from app.services.email import EmailDeliveryError, send_employee_credentials
 from app.services.files import IMAGE_TYPES, file_response, save_upload
 from app.services.notify import audit
 
@@ -78,7 +79,7 @@ def list_employees(
 @router.get("/import/template")
 def import_template(_: User = Depends(require_admin)):
     sample = ",".join(CSV_COLUMNS) + "\n" + \
-        "jane.doe@example.com,Jane Doe,Engineering Lead,Engineering,,MANAGER,2024-04-01,\n"
+        "jane.doe@example.com,Jane Doe,Engineering Lead,Engineering,,MANAGER,2024-04-01,1990-06-15,\n"
     return Response(sample, media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="employees_template.csv"'})
 
@@ -96,6 +97,8 @@ async def import_employees(file: UploadFile = File(...), actor: User = Depends(r
 def update_my_profile(body: SelfProfileUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if "phone" in body.model_fields_set:
         user.phone = body.phone
+    if "birth_date" in body.model_fields_set:
+        user.birth_date = body.birth_date
     db.commit()
     return UserOut.of(user)
 
@@ -119,10 +122,14 @@ def get_profile(user_id: int, actor: User = Depends(get_current_user), db: Sessi
     awards = db.scalars(select(BadgeAward).where(
         BadgeAward.recipient_id == person.id, BadgeAward.status == BadgeAwardStatus.AWARDED)
         .order_by(BadgeAward.created_at.desc()))
+    details = UserOut.of(person) if hierarchy.can_view_user(db, actor, person) else None
+    if details is not None and actor.id != person.id and not actor.is_admin:
+        details.birth_date = None
+        details.location_monitoring_consent_at = None
     return ProfileOut(
         person=_entry(person), manager=UserBrief.of(person.manager),
         direct_reports=[UserBrief.of(r) for r in reports],
-        details=UserOut.of(person) if hierarchy.can_view_user(db, actor, person) else None,
+        details=details,
         badges=[{"id": a.id, "badge_name": a.badge.name, "icon": a.badge.icon, "citation": a.citation,
                  "given_by": a.given_by.full_name if a.given_by else None, "created_at": a.created_at.isoformat()}
                 for a in awards],
@@ -144,11 +151,23 @@ def create(body: EmployeeCreate, actor: User = Depends(require_admin), db: Sessi
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Department not found")
     user, temp_password = create_employee(
         db, actor, email=body.email, full_name=body.full_name, role=body.role, designation=body.designation,
-        department_id=body.department_id, joining_date=body.joining_date, phone=body.phone)
+        department_id=body.department_id, joining_date=body.joining_date, birth_date=body.birth_date,
+        phone=body.phone)
     if body.manager_id:
         hierarchy.set_manager(db, user, _get_user_or_404(db, body.manager_id))
     db.commit()
-    return EmployeeCreated(id=user.id, email=user.email, temporary_password=temp_password)
+    email_sent: bool | None = None
+    email_error: str | None = None
+    try:
+        send_employee_credentials(db, user, temp_password)
+        email_sent = True
+    except EmailDeliveryError as exc:
+        email_sent = False
+        email_error = str(exc)
+    return EmployeeCreated(
+        id=user.id, email=user.email, temporary_password=temp_password,
+        email_sent=email_sent, email_error=email_error,
+    )
 
 
 @router.put("/{user_id}", response_model=UserOut)
@@ -196,7 +215,18 @@ def reset_password(user_id: int, actor: User = Depends(require_admin), db: Sessi
     user.token_version += 1
     audit(db, actor, "employee.password_reset", "user", user.id)
     db.commit()
-    return EmployeeCreated(id=user.id, email=user.email, temporary_password=temp)
+    email_sent: bool | None = None
+    email_error: str | None = None
+    try:
+        send_employee_credentials(db, user, temp)
+        email_sent = True
+    except EmailDeliveryError as exc:
+        email_sent = False
+        email_error = str(exc)
+    return EmployeeCreated(
+        id=user.id, email=user.email, temporary_password=temp,
+        email_sent=email_sent, email_error=email_error,
+    )
 
 
 @router.post("/{user_id}/photo", response_model=Message)

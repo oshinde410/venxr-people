@@ -1,5 +1,6 @@
 """FastAPI application: API routers + the built React PWA served from the same origin."""
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -9,6 +10,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.database import SessionLocal
+from app.services.scheduler import start_scheduler, stop_scheduler
 from app.routers import (
     admin, appraisals, attendance, auth, badges, employees, expenses, goals, leave, notifications,
     organisation, policies, wfh,
@@ -17,12 +19,23 @@ from app.routers import (
 logger = logging.getLogger("venxr")
 settings = get_settings()
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    start_scheduler()
+    try:
+        yield
+    finally:
+        stop_scheduler()
+
+
 app = FastAPI(
     title="Venxr People API",
     version="1.0.0",
     docs_url="/api/docs",
     redoc_url=None,
     openapi_url="/api/openapi.json",
+    lifespan=lifespan,
 )
 
 if settings.cors_origin_list:

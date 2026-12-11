@@ -31,12 +31,13 @@ def generate_temp_password(length: int = 10) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
-def create_access_token(user_id: int, token_version: int) -> str:
+def create_access_token(user_id: int, token_version: int, tenant_id: int) -> str:
     settings = get_settings()
     now = utcnow()
     payload = {
         "sub": str(user_id),
         "tv": token_version,
+        "tid": tenant_id,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=settings.jwt_expire_hours)).timestamp()),
     }

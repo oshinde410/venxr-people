@@ -3,39 +3,61 @@ from datetime import date, datetime
 
 from sqlalchemy import (
     JSON, Boolean, CheckConstraint, Date, Float, ForeignKey, Index, Integer,
-    LargeBinary, String, Text,
+    LargeBinary, String, Text, UniqueConstraint, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, UTCDateTime, utcnow
 from app.enums import Role
-from app.models._common import enum_col
+from app.models._common import TenantScoped, enum_col
 
 
-class CompanySettings(Base):
-    """Single-row table holding company-wide configuration (Super-admin only)."""
+class Organization(Base):
+    """A tenant in the shared application database."""
 
-    __tablename__ = "company_settings"
+    __tablename__ = "organizations"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    company_name: Mapped[str] = mapped_column(String(120), default="Venxr")
+    name: Mapped[str] = mapped_column(String(120))
+    slug: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    email_domain: Mapped[str | None] = mapped_column(String(253), unique=True, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class CompanySettings(TenantScoped, Base):
+    """Company-wide configuration owned by one organization."""
+
+    __tablename__ = "company_settings"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", name="uq_company_settings_tenant"),
+        CheckConstraint(
+            "location_check_interval_hours BETWEEN 1 AND 8",
+            name="ck_company_settings_location_interval",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_name: Mapped[str] = mapped_column(String(120), default="Company")
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
     # GPS fixes with a worse accuracy radius than this are rejected at check-in.
     max_gps_accuracy_m: Mapped[int] = mapped_column(Integer, default=150)
     # Comma-separated ISO weekday numbers treated as non-working (6=Sat, 7=Sun).
     weekend_days: Mapped[str] = mapped_column(String(20), default="6,7")
+    location_check_interval_hours: Mapped[int] = mapped_column(Integer, default=2)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
-class Department(Base):
+class Department(TenantScoped, Base):
     __tablename__ = "departments"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_department_tenant_name"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
-class User(Base):
+class User(TenantScoped, Base):
     """An employee account. Profile fields live here too (one row per person).
 
     The reporting line is an adjacency list: `manager_id` points at the direct manager.
@@ -49,6 +71,7 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(120))
     role: Mapped[Role] = mapped_column(enum_col(Role), default=Role.EMPLOYEE)
@@ -56,25 +79,35 @@ class User(Base):
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id", ondelete="SET NULL"))
     manager_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     joining_date: Mapped[date | None] = mapped_column(Date)
+    birth_date: Mapped[date | None] = mapped_column(Date)
     phone: Mapped[str | None] = mapped_column(String(30))
     photo_file_id: Mapped[int | None] = mapped_column(ForeignKey("stored_files.id", ondelete="SET NULL"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    approval_status: Mapped[str] = mapped_column(
+        String(20), default="APPROVED", server_default=text("'APPROVED'"), index=True,
+    )
+    approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=True)
     # Incremented on logout / password change to revoke previously issued tokens.
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     location_consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    location_monitoring_consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
     department: Mapped[Department | None] = relationship(lazy="joined")
-    manager: Mapped["User | None"] = relationship(remote_side=[id], lazy="select")
+    manager: Mapped["User | None"] = relationship(
+        foreign_keys=[manager_id], remote_side=[id], lazy="select",
+    )
 
     @property
     def is_admin(self) -> bool:
         return self.role in (Role.SUPER_ADMIN, Role.HR_ADMIN)
 
 
-class Office(Base):
+class Office(TenantScoped, Base):
     """An office geofence: a centre point and an allowed radius in metres."""
 
     __tablename__ = "offices"
@@ -95,15 +128,16 @@ class Office(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
-class Holiday(Base):
+class Holiday(TenantScoped, Base):
     __tablename__ = "holidays"
+    __table_args__ = (UniqueConstraint("tenant_id", "date", name="uq_holiday_tenant_date"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    date: Mapped[date] = mapped_column(Date, unique=True)
+    date: Mapped[date] = mapped_column(Date)
     name: Mapped[str] = mapped_column(String(120))
 
 
-class Notification(Base):
+class Notification(TenantScoped, Base):
     __tablename__ = "notifications"
     __table_args__ = (Index("ix_notifications_user_unread", "user_id", "is_read"),)
 
@@ -116,7 +150,7 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
-class AuditLog(Base):
+class AuditLog(TenantScoped, Base):
     __tablename__ = "audit_logs"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -130,7 +164,28 @@ class AuditLog(Base):
     actor: Mapped[User | None] = relationship(lazy="joined")
 
 
-class StoredFile(Base):
+class MilestoneEmail(TenantScoped, Base):
+    """Idempotent email queue entry for a birthday or work anniversary."""
+
+    __tablename__ = "milestone_emails"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "user_id", "event_type", "event_year", name="uq_milestone_email_event"),
+        Index("ix_milestone_emails_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    event_type: Mapped[str] = mapped_column(String(24))
+    event_year: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class StoredFile(TenantScoped, Base):
     """Uploaded file bytes kept in the database.
 
     Free hosting tiers have ephemeral disks, so receipts/policies/photos live in Postgres.

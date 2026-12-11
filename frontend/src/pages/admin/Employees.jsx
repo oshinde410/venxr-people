@@ -6,18 +6,24 @@ import { useApi } from '../../hooks/useApi'
 import { useToast } from '../../components/Toast'
 import { Alert, Button, Card, Field, Loadable, Modal, PageHead, StatusChip } from '../../components/ui'
 
-const emptyPerson = { email: '', full_name: '', role: 'EMPLOYEE', designation: '', department_id: '', manager_id: '', joining_date: '', phone: '' }
+const emptyPerson = {
+  email: '', full_name: '', role: 'EMPLOYEE', designation: '', department_id: '', manager_id: '',
+  joining_date: '', birth_date: '', phone: '',
+}
 
 export default function Employees() {
   const { isSuperAdmin } = useAuth()
   const toast = useToast()
   const people = useApi('/employees', { params: { include_inactive: true } })
   const departments = useApi('/departments')
+  const registrations = useApi('/auth/registrations/pending')
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState(null)
   const [departmentModal, setDepartmentModal] = useState(false)
   const [departmentEditing, setDepartmentEditing] = useState(null)
   const [departmentName, setDepartmentName] = useState('')
+  const [rejecting, setRejecting] = useState(null)
+  const [rejectionReason, setRejectionReason] = useState('')
   const [form, setForm] = useState(emptyPerson)
   const [created, setCreated] = useState(null)
   const [error, setError] = useState(null)
@@ -25,7 +31,7 @@ export default function Employees() {
   const importRef = useRef(null)
   const set = (key) => (event) => setForm((old) => ({ ...old, [key]: event.target.value }))
 
-  const reload = () => { people.reload(); departments.reload() }
+  const reload = () => { people.reload(); departments.reload(); registrations.reload() }
   const openCreate = () => { setForm(emptyPerson); setCreated(null); setError(null); setCreating(true) }
   const openEdit = async (person) => {
     setError(null)
@@ -35,7 +41,8 @@ export default function Employees() {
       setForm({
         full_name: person.full_name || '', role: person.role, designation: person.designation || '',
         department_id: details?.department_id || '', manager_id: person.manager_id || '',
-        joining_date: details?.joining_date || '', phone: details?.phone || '', is_active: person.is_active,
+        joining_date: details?.joining_date || '', birth_date: details?.birth_date || '',
+        phone: details?.phone || '', is_active: person.is_active,
       })
       setEditing(person)
     } catch (e) { setError(errorMessage(e)) }
@@ -47,10 +54,13 @@ export default function Employees() {
     try {
       const body = { ...form, department_id: form.department_id ? Number(form.department_id) : null,
         manager_id: form.manager_id ? Number(form.manager_id) : null,
-        designation: form.designation || null, joining_date: form.joining_date || null, phone: form.phone || null }
+        designation: form.designation || null, joining_date: form.joining_date || null,
+        birth_date: form.birth_date || null, phone: form.phone || null }
       const { data } = await api.post('/employees', body)
       setCreated(data)
-      toast('Employee created')
+      if (data.email_sent === false) toast(`Employee created, but the welcome email was not sent: ${data.email_error}`, 'error')
+      else if (data.email_sent) toast('Employee created and welcome email sent')
+      else toast('Employee created')
       reload()
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
@@ -62,7 +72,8 @@ export default function Employees() {
       const body = { ...form,
         department_id: form.department_id === '' ? null : Number(form.department_id),
         manager_id: form.manager_id === '' ? null : Number(form.manager_id),
-        designation: form.designation || null, joining_date: form.joining_date || null, phone: form.phone || null }
+        designation: form.designation || null, joining_date: form.joining_date || null,
+        birth_date: form.birth_date || null, phone: form.phone || null }
       await api.put(`/employees/${editing.id}`, body)
       toast('Employee updated')
       setEditing(null)
@@ -109,6 +120,29 @@ export default function Employees() {
     catch (e) { toast(errorMessage(e), 'error') }
   }
 
+  const approveRegistration = async (registration) => {
+    setBusy(true); setError(null)
+    try {
+      await api.post(`/auth/registrations/${registration.id}/approve`)
+      registrations.reload()
+      people.reload()
+      toast(`Approved ${registration.email}`)
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
+  const rejectRegistration = async (event) => {
+    event.preventDefault()
+    if (!rejecting) return
+    setBusy(true); setError(null)
+    try {
+      await api.post(`/auth/registrations/${rejecting.id}/reject`, { reason: rejectionReason.trim() })
+      registrations.reload()
+      setRejecting(null)
+      setRejectionReason('')
+      toast(`Rejected ${rejecting.email}`)
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+
   const downloadImportPasswords = (rows) => {
     const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
     const lines = [['email', 'temporary_password'], ...rows.filter((row) => row.temporary_password)
@@ -133,11 +167,32 @@ export default function Employees() {
         <Button onClick={openCreate}><UserPlus size={18} /> Add employee</Button>
       </PageHead>
       {error && <Alert tone="danger">{error}</Alert>}
+      <Card title="Registration requests" action={registrations.data?.length ? <span className="count">{registrations.data.length}</span> : null}>
+        <Loadable {...registrations}>
+          {registrations.data?.length ? (
+            <div className="list">
+              {registrations.data.map((registration) => (
+                <div className="list-item" key={registration.id}>
+                  <div className="grow">
+                    <div className="bold">{registration.full_name}</div>
+                    <div className="tiny muted">{registration.email} · {registration.requested_role.replace('_', ' ')}</div>
+                  </div>
+                  <div className="row wrap">
+                    <Button size="sm" onClick={() => approveRegistration(registration)} loading={busy}>Approve</Button>
+                    <Button size="sm" variant="danger" onClick={() => { setRejecting(registration); setRejectionReason('') }}>Reject</Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : <p className="small muted">No registrations are waiting for approval.</p>}
+        </Loadable>
+      </Card>
       {created?.import && (
         <Card title="Import results" action={created.rows.some((row) => row.temporary_password) &&
           <Button size="sm" variant="secondary" onClick={() => downloadImportPasswords(created.rows)}><Download size={16} /> Download temp passwords</Button>}>
           <div className="list">{created.rows.map((row) => <div className="list-item" key={row.row}>
             <div className="grow"><div className="bold small">{row.email}</div>{row.message && <div className="tiny muted">{row.message}</div>}</div>
+            {row.status === 'created' && <span className="tiny">{row.email_sent ? 'Welcome email sent' : 'Welcome email not sent'}</span>}
             <StatusChip status={row.status === 'error' ? 'REJECTED' : row.status === 'created' ? 'APPROVED' : 'COMPLETED'} />
             {row.temporary_password && <code>{row.temporary_password}</code>}
           </div>)}</div>
@@ -169,7 +224,10 @@ export default function Employees() {
 
       <Modal open={creating} onClose={() => setCreating(false)} title="Add employee">
         {created && !created.import ? (
-          <div className="stack"><Alert tone="success">{created.reset ? 'Password reset. Show this temporary password once.' : 'Employee created. Show this temporary password once.'}</Alert>
+          <div className="stack">
+            {created.email_sent
+              ? <Alert tone="success">{created.reset ? 'Password reset and welcome email sent.' : 'Employee created and welcome email sent.'}</Alert>
+              : <Alert tone="warning">{created.email_error || 'The account is ready, but the welcome email was not sent. Share this temporary password securely.'}</Alert>}
             <Card><div className="small muted">{created.email}</div><code style={{ fontSize: 18 }}>{created.temporary_password}</code></Card>
             <Button onClick={() => setCreating(false)}>Done</Button></div>
         ) : (
@@ -183,6 +241,7 @@ export default function Employees() {
               <Field label="Department"><select className="input" value={form.department_id} onChange={set('department_id')}><option value="">No department</option>{(departments.data || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
               <Field label="Manager"><select className="input" value={form.manager_id} onChange={set('manager_id')}><option value="">No manager</option>{(people.data || []).filter((p) => p.is_active).map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></Field>
               <Field label="Joining date"><input className="input" type="date" value={form.joining_date} onChange={set('joining_date')} /></Field>
+              <Field label="Birth date (optional)"><input className="input" type="date" value={form.birth_date} onChange={set('birth_date')} /></Field>
               <Field label="Phone"><input className="input" value={form.phone} onChange={set('phone')} /></Field>
             </div>
             <Button type="submit" block loading={busy}>Create employee</Button>
@@ -200,6 +259,7 @@ export default function Employees() {
             <Field label="Department"><select className="input" value={form.department_id || ''} onChange={set('department_id')}><option value="">No department</option>{(departments.data || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
             <Field label="Manager"><select className="input" value={form.manager_id || ''} onChange={set('manager_id')}><option value="">No manager</option>{(people.data || []).filter((p) => p.id !== editing.id && p.is_active).map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></Field>
             <Field label="Joining date"><input className="input" type="date" value={form.joining_date || ''} onChange={set('joining_date')} /></Field>
+            <Field label="Birth date (optional)"><input className="input" type="date" value={form.birth_date || ''} onChange={set('birth_date')} /></Field>
             <Field label="Phone"><input className="input" value={form.phone || ''} onChange={set('phone')} /></Field>
           </div>
           <Field label="Active"><select className="input" value={String(form.is_active)} onChange={(e) => setForm((old) => ({ ...old, is_active: e.target.value === 'true' }))}><option value="true">Active</option><option value="false">Inactive</option></select></Field>
@@ -209,6 +269,17 @@ export default function Employees() {
 
       <Modal open={departmentModal} onClose={() => { setDepartmentModal(false); setDepartmentEditing(null); setDepartmentName('') }} title={departmentEditing ? 'Edit department' : 'Add department'}>
         <div className="stack"><Field label="Department name"><input className="input" value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} /></Field><Button onClick={saveDepartment} loading={busy} disabled={departmentName.length < 2}>{departmentEditing ? 'Save department' : 'Add department'}</Button></div>
+      </Modal>
+
+      <Modal open={Boolean(rejecting)} onClose={() => { setRejecting(null); setRejectionReason('') }} title="Reject registration">
+        <form className="stack" onSubmit={rejectRegistration}>
+          <p className="small muted">Add a brief reason for rejecting {rejecting?.email}.</p>
+          <Field label="Reason">
+            <textarea className="input" rows="3" value={rejectionReason}
+              onChange={(event) => setRejectionReason(event.target.value)} required minLength={2} maxLength={500} />
+          </Field>
+          <Button type="submit" variant="danger" loading={busy} disabled={rejectionReason.trim().length < 2}>Reject registration</Button>
+        </form>
       </Modal>
     </div>
   )

@@ -1,6 +1,7 @@
 """Login, tokens, forced password change and server-side role enforcement (M0)."""
 from app.enums import Role
-from app.models import User
+from app.models import Organization, User
+from app.security import hash_password
 from tests.conftest import auth
 
 
@@ -170,3 +171,89 @@ def test_csv_import_is_all_or_nothing(client, db, org):
     body = res.json()
     assert body["errors"] == 1 and body["created"] == 0
     assert db.query(User).filter_by(email="ok.person@venxr-test.com").first() is None
+
+
+def test_company_registration_creates_first_super_admin(client):
+    response = client.post("/api/auth/register-company", json={
+        "company_name": "Acme Incorporated",
+        "full_name": "Alex Founder",
+        "email": "alex@acme.com",
+        "password": "a-secure-company-password",
+    })
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["user"]["role"] == "SUPER_ADMIN"
+    assert body["user"]["is_active"] is True
+    assert client.get(
+        "/api/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"}
+    ).json()["email"] == "alex@acme.com"
+
+
+def test_public_registration_waits_for_company_approval(client, org):
+    response = client.post("/api/auth/register", json={
+        "email": "new.person@venxr-test.com",
+        "full_name": "New Person",
+        "password": "a-secure-password",
+        "requested_role": "EMPLOYEE",
+    })
+    assert response.status_code == 202
+    assert login(client, "new.person@venxr-test.com", "a-secure-password").status_code == 403
+    pending = client.get("/api/auth/registrations/pending", headers=auth(org["hr"]))
+    assert pending.status_code == 200
+    registration = next(item for item in pending.json() if item["email"] == "new.person@venxr-test.com")
+    approved = client.post(
+        f"/api/auth/registrations/{registration['id']}/approve", headers=auth(org["hr"]),
+    )
+    assert approved.status_code == 200
+    assert login(client, "new.person@venxr-test.com", "a-secure-password").status_code == 200
+
+
+def test_tenant_user_and_employee_data_are_isolated(client, db, org):
+    second_org = Organization(
+        name="Other Company", slug="other-company", email_domain="other-company.com", is_active=True,
+    )
+    db.add(second_org)
+    db.commit()
+    db.info["tenant_id"] = second_org.id
+    other_user = User(
+        tenant_id=second_org.id,
+        email="employee@other-company.com",
+        full_name="Other Employee",
+        role=Role.EMPLOYEE,
+        password_hash=hash_password("other-password"),
+        must_change_password=False,
+        is_active=True,
+    )
+    db.add(other_user)
+    db.commit()
+    db.info["tenant_id"] = 1
+
+    own_people = client.get("/api/employees", headers=auth(org["superadmin"]))
+    assert own_people.status_code == 200
+    assert all(person["email"] != other_user.email for person in own_people.json())
+    other_login = login(client, other_user.email, "other-password")
+    assert other_login.status_code == 200, other_login.text
+    other_headers = {"Authorization": f"Bearer {other_login.json()['access_token']}"}
+    other_people = client.get("/api/employees", headers=other_headers)
+    assert other_people.status_code == 200
+    assert [person["email"] for person in other_people.json()] == [other_user.email]
+
+
+def test_google_registration_is_pending_and_scoped_to_email_domain(client, db, monkeypatch):
+    from types import SimpleNamespace
+    from google.oauth2 import id_token
+    from app.routers import auth as auth_router
+
+    monkeypatch.setattr(auth_router, "get_settings", lambda: SimpleNamespace(google_client_id="test-client"))
+    monkeypatch.setattr(id_token, "verify_oauth2_token", lambda *_args: {
+        "email": "google.user@venxr-test.com",
+        "email_verified": True,
+        "sub": "google-subject",
+        "name": "Google User",
+    })
+    response = client.post("/api/auth/google", json={"credential": "fake-google-credential"})
+    assert response.status_code == 200
+    assert response.json()["pending_approval"] is True
+    google_user = db.query(User).filter_by(email="google.user@venxr-test.com").one()
+    assert google_user.approval_status == "PENDING"
+    assert google_user.google_sub == "google-subject"

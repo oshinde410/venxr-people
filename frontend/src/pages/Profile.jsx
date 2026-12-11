@@ -14,10 +14,24 @@ function MyPrivacy() {
   const { user, setUser } = useAuth()
   const toast = useToast()
   const [phone, setPhone] = useState(user.phone || '')
+  const [birthDate, setBirthDate] = useState(user.birth_date || '')
   const fileRef = useRef(null)
 
-  const savePhone = async () => {
-    try { const { data } = await api.put('/employees/me', { phone: phone || null }); setUser(data); toast('Saved') } catch (e) { toast(errorMessage(e), 'error') }
+  const saveProfile = async () => {
+    try {
+      const { data } = await api.put('/employees/me', { phone: phone || null, birth_date: birthDate || null })
+      setUser(data)
+      toast('Profile details saved')
+    } catch (e) { toast(errorMessage(e), 'error') }
+  }
+  const setMonitoringConsent = async (enabled) => {
+    try {
+      const { data } = enabled
+        ? await api.post('/auth/location-monitoring-consent')
+        : await api.delete('/auth/location-monitoring-consent')
+      setUser(data)
+      toast(enabled ? 'Scheduled location checks enabled' : 'Scheduled location checks withdrawn')
+    } catch (e) { toast(errorMessage(e), 'error') }
   }
   const uploadPhoto = async (file) => {
     const fd = new FormData()
@@ -31,17 +45,23 @@ function MyPrivacy() {
     } catch (e) { toast(errorMessage(e), 'error') }
   }
   const withdraw = async () => {
-    if (!window.confirm('Withdraw location consent? You will not be able to check in at the office until you agree again.')) return
+    if (!window.confirm('Withdraw attendance location consent? This also stops scheduled office checks. You will not be able to check in at the office until you agree again.')) return
     try { const { data } = await api.delete('/auth/location-consent'); setUser(data); toast('Consent withdrawn') } catch (e) { toast(errorMessage(e), 'error') }
   }
 
   return (
     <Card title="My settings">
       <div className="stack">
-        <Field label="Phone" htmlFor="ph">
-          <div className="row"><input id="ph" className="input" value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" />
-            <Button variant="secondary" onClick={savePhone}>Save</Button></div>
-        </Field>
+        <div className="grid-two">
+          <Field label="Phone" htmlFor="ph">
+            <input id="ph" className="input" value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" />
+          </Field>
+          <Field label="Birth date (optional)" htmlFor="birth-date">
+            <input id="birth-date" className="input" type="date" value={birthDate}
+              onChange={(e) => setBirthDate(e.target.value)} />
+          </Field>
+        </div>
+        <Button variant="secondary" onClick={saveProfile}>Save profile details</Button>
         <div>
           <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => e.target.files[0] && uploadPhoto(e.target.files[0])} />
           <Button variant="secondary" onClick={() => fileRef.current.click()}><Camera size={18} /> Change photo</Button>
@@ -51,6 +71,15 @@ function MyPrivacy() {
           <span className="small">Location consent: {user.location_consent_at ? `given ${formatDate(user.location_consent_at, { year: 'numeric' })}` : 'not given'}</span>
           {user.location_consent_at && <Button size="sm" variant="ghost" onClick={withdraw}>Withdraw</Button>}
         </div>
+        <div className="row-between wrap">
+          <span className="small">Scheduled office checks: {user.location_monitoring_consent_at ? 'enabled' : 'off'}</span>
+          {user.location_consent_at && (
+            <Button size="sm" variant="ghost" onClick={() => setMonitoringConsent(!user.location_monitoring_consent_at)}>
+              {user.location_monitoring_consent_at ? 'Withdraw scheduled checks' : 'Enable scheduled checks'}
+            </Button>
+          )}
+        </div>
+        <p className="tiny muted">Scheduled checks happen only during active office attendance while the app is open and visible. They pause when hidden or closed and stop at check-out.</p>
       </div>
     </Card>
   )
@@ -83,6 +112,7 @@ export default function Profile() {
               <a href={`mailto:${p.person.email}`} className="row" style={{ textDecoration: 'none' }}><Mail size={16} /> {p.person.email}</a>
               {p.details?.phone && <a href={`tel:${p.details.phone}`} className="row" style={{ textDecoration: 'none' }}><Phone size={16} /> {p.details.phone}</a>}
               {p.details?.joining_date && <span className="muted">Joined {formatDate(p.details.joining_date, { year: 'numeric' })}</span>}
+              {isMe && p.details?.birth_date && <span className="muted">Birth date {formatDate(p.details.birth_date, { year: 'numeric' })}</span>}
             </div>
           </Card>
 

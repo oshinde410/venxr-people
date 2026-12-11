@@ -1,11 +1,22 @@
 from datetime import date
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.enums import Role
 
 
-class EmployeeCreate(BaseModel):
+class BirthDateFields(BaseModel):
+    birth_date: date | None = None
+
+    @field_validator("birth_date")
+    @classmethod
+    def birth_date_not_in_future(cls, value: date | None) -> date | None:
+        if value is not None and value > date.today():
+            raise ValueError("Birth date cannot be in the future")
+        return value
+
+
+class EmployeeCreate(BirthDateFields):
     email: EmailStr
     full_name: str = Field(min_length=2, max_length=120)
     role: Role = Role.EMPLOYEE
@@ -16,7 +27,7 @@ class EmployeeCreate(BaseModel):
     phone: str | None = Field(default=None, max_length=30)
 
 
-class EmployeeUpdate(BaseModel):
+class EmployeeUpdate(BirthDateFields):
     """Fields HR can change. Anything omitted is left untouched."""
 
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
@@ -29,7 +40,7 @@ class EmployeeUpdate(BaseModel):
     is_active: bool | None = None
 
 
-class SelfProfileUpdate(BaseModel):
+class SelfProfileUpdate(BirthDateFields):
     """The only fields an employee may change about themselves."""
 
     phone: str | None = Field(default=None, max_length=30)
@@ -39,6 +50,8 @@ class EmployeeCreated(BaseModel):
     id: int
     email: str
     temporary_password: str
+    email_sent: bool | None = None
+    email_error: str | None = None
 
 
 class ImportRowResult(BaseModel):
@@ -47,6 +60,7 @@ class ImportRowResult(BaseModel):
     status: str               # created | updated | error
     message: str | None = None
     temporary_password: str | None = None
+    email_sent: bool | None = None
 
 
 class ImportResult(BaseModel):

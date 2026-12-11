@@ -6,15 +6,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, UTCDateTime, utcnow
 from app.enums import AttendanceMode, CheckoutLocationStatus, ClosedBy, RequestStatus, SessionStatus
-from app.models._common import enum_col
+from app.models._common import TenantScoped, enum_col
 from app.models.core import Office, User
 
 
-class AttendanceSession(Base):
+class AttendanceSession(TenantScoped, Base):
     """One check-in -> check-out interval. A person may have several sessions per day.
 
-    Location is captured only at the two punch moments. Minutes are always derived from
-    the stored timestamps, never from an incrementing counter.
+    Coordinates are captured only at punch moments. Scheduled samples are stored separately
+    as status-only LocationCheck records. Minutes are derived from timestamps.
     """
 
     __tablename__ = "attendance_sessions"
@@ -48,6 +48,7 @@ class AttendanceSession(Base):
     check_out_accuracy_m: Mapped[float | None] = mapped_column(Float)
     check_out_location_status: Mapped[CheckoutLocationStatus | None] = mapped_column(enum_col(CheckoutLocationStatus))
     closed_by: Mapped[ClosedBy | None] = mapped_column(enum_col(ClosedBy))
+    last_location_check_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
@@ -55,7 +56,24 @@ class AttendanceSession(Base):
     office: Mapped[Office | None] = relationship(lazy="joined")
 
 
-class RegularisationRequest(Base):
+class LocationCheck(TenantScoped, Base):
+    """Privacy-minimized result of an in-app periodic geofence sample."""
+
+    __tablename__ = "location_checks"
+    __table_args__ = (
+        CheckConstraint("result IN ('INSIDE', 'OUTSIDE', 'UNKNOWN')", name="ck_location_checks_result"),
+        Index("ix_location_checks_session_time", "session_id", "checked_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("attendance_sessions.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    checked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    result: Mapped[str] = mapped_column(String(12))
+    consecutive_outside: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class RegularisationRequest(TenantScoped, Base):
     """Employee asks their manager to fix a missed punch (e.g. forgot to check out)."""
 
     __tablename__ = "regularisation_requests"

@@ -31,13 +31,24 @@ def get_user_allow_password_change(
         payload = decode_access_token(credentials.credentials)
         user_id = int(payload["sub"])
         token_version = int(payload.get("tv", -1))
+        tenant_id = int(payload["tid"]) if "tid" in payload else None
     except jwt.ExpiredSignatureError:
         raise _unauthorized("Session expired. Please log in again.")
     except (jwt.PyJWTError, KeyError, ValueError):
         raise _unauthorized("Invalid token")
 
-    user = db.get(User, user_id)
+    if tenant_id is None:
+        db.info["allow_unscoped"] = True
+        user = db.get(User, user_id)
+        db.info.pop("allow_unscoped", None)
+        if user is not None:
+            db.info["tenant_id"] = user.tenant_id
+    else:
+        db.info["tenant_id"] = tenant_id
+        user = db.get(User, user_id)
     if user is None or not user.is_active or user.token_version != token_version:
+        raise _unauthorized("Session is no longer valid. Please log in again.")
+    if tenant_id is not None and user.tenant_id != tenant_id:
         raise _unauthorized("Session is no longer valid. Please log in again.")
     return user
 

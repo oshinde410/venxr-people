@@ -37,11 +37,13 @@ class UserOut(ORMModel):
     department_name: str | None
     manager: UserBrief | None
     joining_date: date | None
+    birth_date: date | None
     phone: str | None
     has_photo: bool
     is_active: bool
     must_change_password: bool
     location_consent_at: datetime | None
+    location_monitoring_consent_at: datetime | None
 
     @classmethod
     def of(cls, user) -> "UserOut":
@@ -49,9 +51,11 @@ class UserOut(ORMModel):
             id=user.id, email=user.email, full_name=user.full_name, role=user.role,
             designation=user.designation, department_id=user.department_id,
             department_name=user.department.name if user.department else None,
-            manager=UserBrief.of(user.manager), joining_date=user.joining_date, phone=user.phone,
+            manager=UserBrief.of(user.manager), joining_date=user.joining_date,
+            birth_date=user.birth_date, phone=user.phone,
             has_photo=user.photo_file_id is not None, is_active=user.is_active,
             must_change_password=user.must_change_password, location_consent_at=user.location_consent_at,
+            location_monitoring_consent_at=user.location_monitoring_consent_at,
         )
 
 

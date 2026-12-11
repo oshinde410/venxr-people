@@ -25,7 +25,7 @@ from app.enums import (
 )
 from app.models import (
     AttendanceSession, Badge, BadgeAward, Department, ExpenseClaim, Goal, LeaveRequest, LeaveType, Office,
-    PolicyDocument, PolicyVersion, StoredFile, User, WfhDate, WfhRequest,
+    Organization, PolicyDocument, PolicyVersion, StoredFile, User, WfhDate, WfhRequest,
 )
 from app.security import hash_password
 from app.services import clock
@@ -118,6 +118,10 @@ def main() -> None:
     from alembic.config import Config
     command.upgrade(Config(str(Path(__file__).resolve().parent.parent / "alembic.ini")), "head")
     with SessionLocal() as db:
+        organization = db.get(Organization, 1)
+        if organization is None:
+            sys.exit("The default Venxr organization was not created by migrations.")
+        db.info["tenant_id"] = organization.id
         if demo_seed_exists(db):
             print("Demo data is already present; skipping seed.")
             return

@@ -16,6 +16,8 @@ services:
           property: connectionString
       - key: ALLOWED_EMAIL_DOMAIN
         sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       - key: CORS_ORIGINS
         value: ""
 
