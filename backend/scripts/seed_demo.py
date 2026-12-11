@@ -32,6 +32,7 @@ from app.services import clock
 from scripts._common import ensure_defaults
 
 DEMO_PASSWORD = "Demo@12345"
+POLICY_ASSETS = Path(__file__).resolve().parent.parent / "assets" / "policies"
 
 PEOPLE = [
     # key, name, role, designation, department, manager key
@@ -197,14 +198,15 @@ def main() -> None:
                             expense_date=today - timedelta(days=2), description="Cab to client workshop",
                             receipt_file_id=receipt.id, status=ExpenseStatus.SUBMITTED))
 
-        for title, category, lines in [
-            ("Leave Policy (demo)", "Leave", ["Casual leave: 8 days per year.", "Sick leave: 6 days per year.",
-                                              "Apply in Venxr People; your manager approves."]),
-            ("Work From Home Policy (demo)", "WFH", ["Request WFH in the app before the day.",
-                                                    "Approved WFH lets you check in from anywhere."]),
-            ("Code of Conduct (demo)", "Conduct", ["Be respectful. Be honest. Protect client data."]),
+        for title, category, filename, pdf_data in [
+            ("Leave Policy (demo)", "Leave", "Employee_Leave_Policy_Venxr.pdf",
+             (POLICY_ASSETS / "Employee_Leave_Policy_Venxr.pdf").read_bytes()),
+            ("Work From Home Policy (demo)", "WFH", "WFH_Policy_Venxr.pdf",
+             (POLICY_ASSETS / "WFH_Policy_Venxr.pdf").read_bytes()),
+            ("Code of Conduct (demo)", "Conduct", "conduct.pdf",
+             tiny_pdf("Code of Conduct (demo)", ["Be respectful. Be honest. Protect client data."])),
         ]:
-            pdf = store_file(db, users["hr"], f"{category.lower()}.pdf", "application/pdf", tiny_pdf(title, lines))
+            pdf = store_file(db, users["hr"], filename, "application/pdf", pdf_data)
             policy = PolicyDocument(title=title, category=category, description="Demo document for testing.")
             policy.versions.append(PolicyVersion(version_no=1, file_id=pdf.id, effective_date=date(today.year, 1, 1),
                                                  change_note="Initial version", uploaded_by_id=users["hr"].id))
