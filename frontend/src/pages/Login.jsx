@@ -249,7 +249,7 @@ export default function Login() {
   if (showOnboarding) return <Onboarding onComplete={completeOnboarding} />
 
   return (
-    <main className="auth-wrap" style={backgroundStyle}>
+    <main className="auth-wrap auth-screen" style={backgroundStyle}>
       <section className="auth-hero">
         <div className="auth-hero-background" aria-hidden="true">
           <div className="auth-dot-grid" />
@@ -324,8 +324,8 @@ export default function Login() {
                 <input id="register-phone" className="input" type="tel" autoComplete="tel" inputMode="tel" value={phone}
                   onChange={(event) => setPhone(event.target.value)} required maxLength={20} placeholder="+91 98765 43210" />
               </Field>
-              <p className="small muted">HR or a Super-admin will review these details before approving your account.</p>
-              <div className="row" style={{ gap: 10 }}>
+              <p className="small muted register-note">HR or a Super-admin will review these details before approving your account.</p>
+              <div className="register-actions">
                 <Button type="button" variant="secondary" size="lg" onClick={() => { setError(null); setRegisterStep(1) }}
                   disabled={busy}>Back</Button>
                 <Button type="submit" size="lg" block loading={busy} disabled={!detailsComplete}>Request access</Button>
