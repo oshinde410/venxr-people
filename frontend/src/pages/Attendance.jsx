@@ -7,7 +7,7 @@ import AttendanceCard from '../components/AttendanceCard'
 import { useApi } from '../hooks/useApi'
 import { Alert, Button, Card, Chip, Empty, Field, Loadable, Modal, PageHead, StatusChip } from '../components/ui'
 import { useToast } from '../components/Toast'
-import { formatDate, formatDateLong, formatMinutes, formatTime, formatWorkDuration, todayISO } from '../utils/format'
+import { formatDate, formatDateLong, formatMinutes, formatTime, formatWorkDuration, humanMinutes, todayISO } from '../utils/format'
 
 function localInputValue(dateISO, hhmm) { return `${dateISO}T${hhmm}` }
 
@@ -232,6 +232,9 @@ export default function Attendance() {
                     <div className="small muted">
                       {formatTime(day.first_in)} – {day.last_out ? formatTime(day.last_out) : day.has_missed_checkout ? 'missed check-out' : 'in progress'}
                     </div>
+                    {day.outside_minutes != null && (
+                      <div className="tiny muted">Outside office: {humanMinutes(day.outside_minutes)}</div>
+                    )}
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div className="mono bold">{formatWorkDuration(day.minutes)}</div>

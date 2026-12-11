@@ -59,3 +59,8 @@
 .org-spacer { width: 28px; flex-shrink: 0; }
 
 .pdf-pages canvas { width: 100%; height: auto; background: var(--white); box-shadow: var(--shadow); border-radius: 8px; margin-bottom: var(--s2); }
+.presence-panel { display: grid; gap: 10px; margin-top: var(--s2); padding-top: var(--s2); border-top: 1.5px dashed var(--line); }
+.presence-panel .punch-meta { margin-top: 0; }
+.presence-periods { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.presence-periods li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--white); }
+.presence-periods li span { font-weight: 600; font-variant-numeric: tabular-nums; }

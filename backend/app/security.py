@@ -1,7 +1,7 @@
 """Password hashing (Argon2) and JWT access tokens."""
 import secrets
 import string
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import jwt
 from argon2 import PasswordHasher
@@ -42,6 +42,22 @@ def create_access_token(user_id: int, token_version: int, tenant_id: int) -> str
         "exp": int((now + timedelta(hours=settings.jwt_expire_hours)).timestamp()),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=JWT_ALGORITHM)
+
+
+def create_presence_monitor_token(user_id: int, token_version: int, tenant_id: int, session_id: int) -> tuple[str, datetime]:
+    """Issue a short-lived token scoped to presence samples for one active attendance session."""
+    now = utcnow()
+    expires_at = now + timedelta(hours=18)
+    payload = {
+        "purpose": "office_wifi_monitor",
+        "uid": user_id,
+        "tv": token_version,
+        "tid": tenant_id,
+        "sid": session_id,
+        "iat": int(now.timestamp()),
+        "exp": int(expires_at.timestamp()),
+    }
+    return jwt.encode(payload, get_settings().jwt_secret, algorithm=JWT_ALGORITHM), expires_at
 
 
 def decode_access_token(token: str) -> dict:

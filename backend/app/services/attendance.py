@@ -75,7 +75,9 @@ def close_stale_sessions(db: Session, user_id: int, today: date) -> list[Attenda
     return stale
 
 
-def check_in(db: Session, user: User, position: Position | None) -> AttendanceSession:
+def check_in(db: Session, user: User, position: Position | None,
+             wifi_office: Office | None = None) -> AttendanceSession:
+    """Office check-in needs GPS inside a geofence or a strong signal from authorized office Wi-Fi."""
     now = clock.now_utc()
     today = clock.today_local(db)
     close_stale_sessions(db, user.id, today)
@@ -90,14 +92,17 @@ def check_in(db: Session, user: User, position: Position | None) -> AttendanceSe
             "You are on approved leave today. Cancel the leave first if you are working.")
 
     settings = get_company_settings(db)
-    mode, office_id, distance, stored_position = None, None, None, None
+    mode, office_id, distance, stored_position, verified_by = None, None, None, None, None
     geofence = None
     if position is not None:
         geofence = evaluate_geofence(position.latitude, position.longitude, position.accuracy_m,
                                      active_offices(db), settings.max_gps_accuracy_m)
         if geofence.inside:
-            mode, office_id, distance, stored_position = (
-                AttendanceMode.OFFICE, geofence.office.id, geofence.distance_m, position)
+            mode, office_id, distance, stored_position, verified_by = (
+                AttendanceMode.OFFICE, geofence.office.id, geofence.distance_m, position, "GPS")
+    if mode is None and wifi_office is not None:
+        mode, office_id, stored_position, verified_by = (
+            AttendanceMode.OFFICE, wifi_office.id, position, "WIFI")
 
     if mode is None:
         if has_approved_wfh(db, user.id, today):
@@ -106,7 +111,7 @@ def check_in(db: Session, user: User, position: Position | None) -> AttendanceSe
         elif geofence is None:
             raise AttendanceError(
                 status.HTTP_400_BAD_REQUEST, "LOCATION_REQUIRED",
-                "Your location is needed to check in at the office. Allow location access and try again.")
+                "Check in from inside an office geofence or connect to its authorized Wi-Fi network.")
         else:
             extra = {"distance_m": round(geofence.distance_m) if geofence.distance_m is not None else None,
                      "office": geofence.office.name if geofence.office else None}
@@ -119,6 +124,7 @@ def check_in(db: Session, user: User, position: Position | None) -> AttendanceSe
         check_in_lng=stored_position.longitude if stored_position else None,
         check_in_accuracy_m=stored_position.accuracy_m if stored_position else None,
         check_in_distance_m=round(distance, 1) if distance is not None else None,
+        check_in_verified_by=verified_by,
     )
     db.add(session)
     try:

@@ -1,6 +1,7 @@
 import axios from 'axios'
 
 const TOKEN_KEY = 'venxr_token'
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '')
 
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
@@ -8,7 +9,7 @@ export const tokenStore = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 }
 
-export const api = axios.create({ baseURL: '/api', timeout: 20000 })
+export const api = axios.create({ baseURL: API_BASE_URL, timeout: 20000 })
 
 api.interceptors.request.use((config) => {
   const token = tokenStore.get()

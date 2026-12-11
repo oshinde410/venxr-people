@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Building2, Laptop, Loader2, LocateFixed, MapPin, ShieldCheck } from 'lucide-react'
+import { Building2, Laptop, Loader2, LocateFixed, MapPin, ShieldCheck, Wifi } from 'lucide-react'
 import { api, errorCode, errorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import { isNativeAndroid, OfficeWifi, readOfficeWifi } from '../native/officeWifi'
 import { explainGeoError, useGeolocation } from '../hooks/useGeolocation'
 import { useApi, useNow, useOnline } from '../hooks/useApi'
-import { formatTime, formatWorkDuration } from '../utils/format'
+import { formatTime, formatWorkDuration, humanMinutes } from '../utils/format'
 import { Alert, Button, Modal } from './ui'
 import MapPreview from './MapPreview'
+import { PRESENCE_EVENT } from './LocationMonitor'
 import { useToast } from './Toast'
 
 const NO_GEOFENCES = []
@@ -60,12 +62,23 @@ export default function AttendanceCard({ onChange, compact = false }) {
     load()
     // Re-sync when the app comes back to the foreground (phones pause timers in the background).
     const onVisible = () => document.visibilityState === 'visible' && load()
+    // A presence sample just ran: show the new time-outside figures straight away.
+    const onPresence = (event) => {
+      const presence = event.detail?.presence
+      if (presence) setToday((old) => (old ? { ...old, presence } : old))
+      else load()
+    }
     document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
+    window.addEventListener(PRESENCE_EVENT, onPresence)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener(PRESENCE_EVENT, onPresence)
+    }
   }, [load])
 
   const active = today?.active_session
-  const hasMonitoringConsent = Boolean(user?.location_monitoring_consent_at)
+  // The current monitoring consent covers scheduled checks and presence (time-outside) checks.
+  const hasMonitoringConsent = Boolean(user?.location_monitoring_consent_at && user?.presence_tracking_consent)
   const hasConsent = Boolean(user?.location_consent_at || today?.location_consent_given)
   const hadMonitoringConsent = useRef(hasMonitoringConsent)
 
@@ -92,23 +105,40 @@ export default function AttendanceCard({ onChange, compact = false }) {
     if (!online) return setProblem({ message: 'You are offline. Connect to the internet to check in.' })
     setBusy('in')
     let position = null
+    let geoError = null
+    let wifiError = null
     try {
-      if (useGps) {
+      let wifi = null
+      if (useGps && isNativeAndroid()) {
+        try { wifi = await readOfficeWifi() } catch (e) { wifiError = e }
+      }
+
+      let result = null
+      if (wifi) {
         try {
-          position = await geo.locate()
+          result = await api.post('/attendance/check-in', { position: null, wifi, location_consent: true })
         } catch (e) {
-          setProblem({ message: explainGeoError(e.code), retry: () => doCheckIn({ useGps }) })
-          return
+          if (!['LOW_ACCURACY', 'OUTSIDE_GEOFENCE', 'LOCATION_REQUIRED'].includes(errorCode(e))) throw e
         }
       }
-      const { data } = await api.post('/attendance/check-in', { position, location_consent: true })
+
+      if (!result && useGps) {
+        try { position = await geo.locate() } catch (e) { geoError = e }
+      }
+      if (!result) {
+        result = await api.post('/attendance/check-in', { position, wifi, location_consent: true })
+      }
+      const { data } = result
       apply(data)
       const mode = data.active_session?.mode === 'WFH' ? 'working from home' : `at ${data.active_session?.office_name}`
       toast(`Checked in ${mode} at ${formatTime(data.active_session?.check_in_at)}`)
     } catch (e) {
       const code = errorCode(e)
       const retryable = ['LOW_ACCURACY', 'OUTSIDE_GEOFENCE', 'LOCATION_REQUIRED'].includes(code) || !e.response
-      setProblem({ message: errorMessage(e), retry: retryable ? () => doCheckIn({ useGps: true }) : null })
+      const message = geoError && code === 'LOCATION_REQUIRED'
+        ? `${explainGeoError(geoError.code)}${wifiError ? ' Wi-Fi details were unavailable too.' : ''}`
+        : errorMessage(e)
+      setProblem({ message, retry: retryable ? () => doCheckIn({ useGps: true }) : null })
       if (code === 'ALREADY_CHECKED_IN') load()
     } finally {
       setBusy(null)
@@ -146,7 +176,7 @@ export default function AttendanceCard({ onChange, compact = false }) {
       const { data } = await api.post('/auth/location-monitoring-consent')
       setUser(data)
       setMonitoringConsentOpen(false)
-      toast('Scheduled office location checks enabled')
+      toast('Office location checks enabled')
     } catch (e) {
       toast(errorMessage(e), 'error')
     }
@@ -171,6 +201,11 @@ export default function AttendanceCard({ onChange, compact = false }) {
     try {
       const { data } = await api.post('/attendance/check-out', { position, location_status: locationStatus })
       apply(data)
+      if (isNativeAndroid()) {
+        try { await OfficeWifi.stopMonitoring() } catch (e) {
+          console.warn('Could not stop the native Wi-Fi monitor immediately after check-out.', e)
+        }
+      }
       toast(`Checked out. ${formatWorkDuration(data.total_minutes)} today.`)
     } catch (e) {
       setProblem({ message: errorMessage(e), retry: e.response ? null : doCheckOut })
@@ -186,6 +221,12 @@ export default function AttendanceCard({ onChange, compact = false }) {
   }
 
   const onLeaveFullDay = today?.leave && !/half/.test(today.leave)
+  const presence = today?.presence
+  // Server figures are as of server_time; keep an ongoing outside period ticking locally.
+  const sinceServer = today ? Math.max(0, Math.floor((now + offsetRef.current - Date.parse(today.server_time)) / 60000)) : 0
+  const outsideNow = presence ? presence.outside_minutes + (presence.currently_outside ? sinceServer : 0) : 0
+  const ongoingPeriod = presence?.periods?.find((period) => period.ongoing)
+  const showPresence = active?.mode === 'OFFICE' || presence?.tracked
   const geofences = officeGeofences.data || NO_GEOFENCES
   const locationPoints = today?.location_points || NO_LOCATIONS
   const mapStatus = officeGeofences.loading
@@ -205,6 +246,7 @@ export default function AttendanceCard({ onChange, compact = false }) {
           {!today ? 'Loading…' : active ? (active.mode === 'WFH' ? 'Working from home' : `In office · ${active.office_name}`)
             : today.status === 'CHECKED_OUT' ? 'Checked out' : 'Not checked in'}
         </span>
+        {active?.verified_by === 'WIFI' && <span className="status-pill"><Wifi size={14} /> Office Wi-Fi</span>}
         {today?.wfh_approved && !active && <span className="status-pill"><Laptop size={14} /> WFH approved today</span>}
       </div>
 
@@ -237,12 +279,45 @@ export default function AttendanceCard({ onChange, compact = false }) {
 
       {today?.leave && <p className="muted-dark" style={{ marginTop: 12 }}>On approved leave today: {today.leave}</p>}
 
-      {active?.mode === 'OFFICE' && (
-        <p className="tiny muted" style={{ marginTop: 12 }}>
-          {hasMonitoringConsent
-            ? `Scheduled location checks run every ${today.location_check_interval_hours || 2} hours only while this app is open and visible. They stop at check-out.`
-            : 'Scheduled location checks are off. You can enable them from your profile settings.'}
-        </p>
+      {showPresence && (
+        <div className="presence-panel" aria-label="Time outside the office">
+          {hasMonitoringConsent ? (
+            <>
+              {presence?.currently_outside && ongoingPeriod && (
+                <Alert tone="warning">
+                  You have been outside the office since {formatTime(ongoingPeriod.start)}
+                  {' '}({humanMinutes(Math.floor((now + offsetRef.current - Date.parse(ongoingPeriod.start)) / 60000))}).
+                </Alert>
+              )}
+              <div className="punch-meta">
+                <div><span>Outside office today</span><span>{humanMinutes(outsideNow)}</span></div>
+                <div><span>Not tracked</span><span>{humanMinutes(presence?.untracked_minutes || 0)}</span></div>
+                <div><span>Last check</span><span>{presence?.last_sample_at ? formatTime(presence.last_sample_at) : '—'}</span></div>
+              </div>
+              {presence?.periods?.length > 0 && (
+                <ul className="presence-periods">
+                  {presence.periods.map((period) => (
+                    <li key={period.start}>
+                      Outside {formatTime(period.start)} – {period.ongoing ? 'now' : formatTime(period.end)}
+                      <span>{period.ongoing ? humanMinutes(outsideNow - (presence.outside_minutes - period.minutes)) : humanMinutes(period.minutes)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="tiny muted">
+                Checked every {today.presence_check_interval_minutes || 5} minutes using GPS or office Wi-Fi. On Android,
+                an ongoing notification keeps Wi-Fi checks running while the app is closed; the browser PWA checks only
+                while visible. Missing Wi-Fi data is "unknown", not outside.
+              </p>
+            </>
+          ) : (
+            <p className="tiny muted">
+              Time-outside tracking is off. {user?.location_monitoring_consent_at
+                ? 'Agree to the updated office location checks to turn it on.'
+                : 'You can enable office location checks from your profile.'}
+            </p>
+          )}
+        </div>
       )}
 
       {geo.status === 'locating' && (
@@ -280,7 +355,7 @@ export default function AttendanceCard({ onChange, compact = false }) {
             </Button>
           )}
           {!compact && !active && !today.wfh_approved && (
-            <p className="muted-dark center"><MapPin size={12} style={{ verticalAlign: -1 }} /> You need to be inside the office to check in.
+            <p className="muted-dark center"><MapPin size={12} style={{ verticalAlign: -1 }} /> You need to be inside the office or on office Wi-Fi to check in.
               Working remotely? <Link to="/wfh" style={{ color: 'var(--sky)' }}>Request WFH</Link></p>
           )}
         </div>
@@ -311,10 +386,11 @@ export default function AttendanceCard({ onChange, compact = false }) {
         <div className="stack">
           <div className="row" style={{ alignItems: 'flex-start' }}>
             <ShieldCheck size={28} color="var(--navy)" style={{ flexShrink: 0 }} />
-            <p>Venxr People checks that you are inside the office when you check in. To do that it needs your phone's location.</p>
+            <p>Venxr People verifies office check-in with your location or, in the Android app, an authorized office Wi-Fi connection.</p>
           </div>
           <ul className="small" style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
-            <li><strong>Only for attendance.</strong> Location is read at check-in and, if available, at check-out. Separate consent is required for scheduled checks during an office session.</li>
+            <li><strong>Only for attendance.</strong> GPS is read at check-in and, if available, at check-out. Android may read the connected Wi-Fi name, access-point address, and signal strength to verify an office check-in.</li>
+            <li><strong>Wi-Fi details are not stored.</strong> The server compares the reported connection with HR-approved access points and stores only the attendance result.</li>
             <li><strong>Your pins are private.</strong> Only you can see your recorded office check-in/out pins. Managers and HR see attendance status, times and distance from the office, not your map pins or raw coordinates.</li>
             <li><strong>Map provider.</strong> OpenStreetMap receives requests for map tiles around the areas shown, which reveals their approximate locations. It does not receive your GPS coordinates directly.</li>
             <li><strong>Not stored for WFH days.</strong> On approved WFH you can check in without sharing location.</li>
@@ -325,19 +401,20 @@ export default function AttendanceCard({ onChange, compact = false }) {
         </div>
       </Modal>
 
-      <Modal open={monitoringConsentOpen} onClose={declineMonitoringConsent} title="Scheduled office location checks">
+      <Modal open={monitoringConsentOpen} onClose={declineMonitoringConsent} title="Office location checks">
         <div className="stack">
           <p>
-            While you are checked in at the office, Venxr People can request one location sample every
-            {' '}{today?.location_check_interval_hours || 2} hours.
+            While you are checked in at the office, Venxr People checks whether you are inside the office every
+            {' '}{today?.presence_check_interval_minutes || 5} minutes, and shows you and HR how long you were outside.
           </p>
           <ul className="small" style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
-            <li>Checks happen only while this app is open and visible. They pause when hidden or closed and stop at check-out; this PWA cannot track location in the background.</li>
-            <li>Only the check time and inside/outside/unknown result are stored, not the periodic GPS coordinates. HR is alerted after three consecutive valid outside results.</li>
-            <li>Unavailable, denied, or imprecise GPS results are marked unknown and do not count as outside. Browser scheduling can be delayed; samples do not prove continuous presence.</li>
+            <li>On Android, the app uses a foreground service and an ongoing notification to check office Wi-Fi while closed. The browser PWA can check only while visible. Checks stop at check-out, and Android may stop them if you force-stop the app or the system terminates it.</li>
+            <li>Checks use GPS while the PWA is visible or the connected Wi-Fi name, access-point address, and signal in Android. Only the time and inside/outside/unknown result are stored; raw Wi-Fi details and GPS coordinates are not stored.</li>
+            <li>Your time outside today is visible to you, your managers and HR. Every {today?.location_check_interval_hours || 2} hours a scheduled check runs; HR is alerted after three outside results in a row.</li>
+            <li>Unavailable, denied, or redacted Wi-Fi data is marked unknown, not outside. Connected unapproved networks and authorized access points below the HR-set signal threshold count as outside.</li>
             <li>You can withdraw this separate consent in your profile at any time. Check-in/out location consent remains separate.</li>
           </ul>
-          <Button size="lg" block onClick={giveMonitoringConsent}>I agree to scheduled checks</Button>
+          <Button size="lg" block onClick={giveMonitoringConsent}>I agree to office location checks</Button>
           <Button variant="ghost" onClick={declineMonitoringConsent}>Not now</Button>
         </div>
       </Modal>

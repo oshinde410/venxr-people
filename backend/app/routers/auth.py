@@ -65,8 +65,8 @@ def _pending_result() -> GoogleAuthResult:
 @router.post("/login", response_model=TokenOut)
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     email = body.email.lower()
-    client_ip = request.client.host if request.client else "unknown"
-    if not login_limiter.hit(f"{client_ip}:{email}"):
+    caller_ip = request.client.host if request.client else "unknown"
+    if not login_limiter.hit(f"{caller_ip}:{email}"):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many login attempts. Try again in a few minutes.")
 
     user = _lookup_user_by_email(db, email)
@@ -76,7 +76,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     db.info["tenant_id"] = user.tenant_id
     if not verify_password(body.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect email or password")
-    login_limiter.reset(f"{client_ip}:{email}")
+    login_limiter.reset(f"{caller_ip}:{email}")
     if user.approval_status == "PENDING":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Your registration is awaiting company approval.")
     if user.approval_status == "REJECTED":
@@ -407,6 +407,7 @@ def give_location_consent(user: User = Depends(get_current_user), db: Session = 
 def withdraw_location_consent(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     user.location_consent_at = None
     user.location_monitoring_consent_at = None
+    user.location_monitoring_consent_version = None
     audit(db, user, "attendance.location_consent_withdrawn", "user", user.id)
     db.commit()
     return UserOut.of(user)
@@ -422,9 +423,10 @@ def give_location_monitoring_consent(
             status.HTTP_400_BAD_REQUEST,
             "Give attendance location consent before enabling scheduled location checks.",
         )
-    if user.location_monitoring_consent_at is None:
+    if user.location_monitoring_consent_at is None or (user.location_monitoring_consent_version or 0) < 3:
         user.location_monitoring_consent_at = utcnow()
-        audit(db, user, "attendance.location_monitoring_consent", "user", user.id)
+        user.location_monitoring_consent_version = 3
+        audit(db, user, "attendance.location_monitoring_consent", "user", user.id, {"version": 3})
         db.commit()
     return UserOut.of(user)
 
@@ -435,6 +437,7 @@ def withdraw_location_monitoring_consent(
     db: Session = Depends(get_db),
 ):
     user.location_monitoring_consent_at = None
+    user.location_monitoring_consent_version = None
     audit(db, user, "attendance.location_monitoring_consent_withdrawn", "user", user.id)
     db.commit()
     return UserOut.of(user)

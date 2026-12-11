@@ -61,8 +61,9 @@ fixed to `venxr.tech`. Other organization domains are managed in the app. Set `G
 enable Google sign-in. Configure the `SMTP_*`
 variables in `backend/.env.example` with a verified sender to deliver employee credentials and
 birthday/work-anniversary reminders. Same-origin deployment should leave `CORS_ORIGINS` empty.
-PostgreSQL is recommended for production. Periodic location samples are foreground-only and require
-each employee's separate consent; the app cannot track location while closed.
+PostgreSQL is recommended for production. GPS geofencing remains available in the PWA. The Android
+app can additionally verify HR-managed office Wi-Fi access points and run consented checks in a
+foreground service; see the [Android installation guide](docs/MOBILE_INSTALL.md).
 
 More detail:
 

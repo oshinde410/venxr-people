@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Camera, ChevronRight, Mail, Phone } from 'lucide-react'
 import { api, errorMessage } from '../api/client'
 import { useAuth, ROLE_LABELS } from '../auth/AuthContext'
+import { isNativeAndroid, OfficeWifi } from '../native/officeWifi'
 import Avatar, { clearAvatarCache } from '../components/Avatar'
 import { BadgeIcon } from '../components/icons.jsx'
 import { useApi } from '../hooks/useApi'
@@ -30,8 +31,11 @@ function MyPrivacy() {
         ? await api.post('/auth/location-monitoring-consent')
         : await api.delete('/auth/location-monitoring-consent')
       setUser(data)
-      toast(enabled ? 'Scheduled location checks enabled' : 'Scheduled location checks withdrawn')
-    } catch (e) { toast(errorMessage(e), 'error') }
+    } catch (e) { toast(errorMessage(e), 'error'); return }
+    if (!enabled && isNativeAndroid()) {
+      try { await OfficeWifi.stopMonitoring() } catch (e) { console.warn('Could not stop native Wi-Fi monitoring.', e) }
+    }
+    toast(enabled ? 'Office location checks enabled' : 'Office location checks withdrawn')
   }
   const uploadPhoto = async (file) => {
     const fd = new FormData()
@@ -46,7 +50,14 @@ function MyPrivacy() {
   }
   const withdraw = async () => {
     if (!window.confirm('Withdraw attendance location consent? This also stops scheduled office checks. You will not be able to check in at the office until you agree again.')) return
-    try { const { data } = await api.delete('/auth/location-consent'); setUser(data); toast('Consent withdrawn') } catch (e) { toast(errorMessage(e), 'error') }
+    try {
+      const { data } = await api.delete('/auth/location-consent')
+      setUser(data)
+    } catch (e) { toast(errorMessage(e), 'error'); return }
+    if (isNativeAndroid()) {
+      try { await OfficeWifi.stopMonitoring() } catch (e) { console.warn('Could not stop native Wi-Fi monitoring.', e) }
+    }
+    toast('Consent withdrawn')
   }
 
   return (
@@ -72,14 +83,24 @@ function MyPrivacy() {
           {user.location_consent_at && <Button size="sm" variant="ghost" onClick={withdraw}>Withdraw</Button>}
         </div>
         <div className="row-between wrap">
-          <span className="small">Scheduled office checks: {user.location_monitoring_consent_at ? 'enabled' : 'off'}</span>
+          <span className="small">Office location checks: {!user.location_monitoring_consent_at ? 'off'
+            : user.presence_tracking_consent ? 'enabled' : 'scheduled checks only (update needed for time-outside tracking)'}</span>
           {user.location_consent_at && (
-            <Button size="sm" variant="ghost" onClick={() => setMonitoringConsent(!user.location_monitoring_consent_at)}>
-              {user.location_monitoring_consent_at ? 'Withdraw scheduled checks' : 'Enable scheduled checks'}
-            </Button>
+            <div className="row">
+              {user.location_monitoring_consent_at && !user.presence_tracking_consent && (
+                <Button size="sm" variant="secondary" onClick={() => setMonitoringConsent(true)}>Agree to update</Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => setMonitoringConsent(!user.location_monitoring_consent_at)}>
+                {user.location_monitoring_consent_at ? 'Withdraw' : 'Enable office checks'}
+              </Button>
+            </div>
           )}
         </div>
-        <p className="tiny muted">Scheduled checks happen only during active office attendance while the app is open and visible. They pause when hidden or closed and stop at check-out.</p>
+        <p className="tiny muted">
+          During active office attendance, the Android app checks office Wi-Fi in the background with an ongoing
+          notification. The browser PWA checks while visible. Only inside/outside/unknown results are stored; checks
+          stop at check-out or when consent is withdrawn.
+        </p>
       </div>
     </Card>
   )

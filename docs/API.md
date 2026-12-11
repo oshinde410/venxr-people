@@ -8,9 +8,10 @@ Major route groups:
   password change, logout, attendance location consent and separate periodic-monitoring consent
 - `/api/employees/*`: directory, employee administration and CSV import
 - `/api/departments`, `/api/org/*`: departments and reporting hierarchy
-- `/api/offices`, `/api/settings`, `/api/holidays`, `/api/audit-logs`: company configuration
+- `/api/offices`, `/api/settings`, `/api/holidays`, `/api/audit-logs`: company configuration;
+  HR/Super-admins manage Wi-Fi SSID/BSSID entries and each office's minimum RSSI threshold
 - `/api/offices/geofences`: active office coordinates and radii for authenticated map previews
-- `/api/attendance/*`: check-in/out, foreground location-monitor status/samples, history, team view,
+- `/api/attendance/*`: GPS/Wi-Fi check-in/out, location-monitor status/samples, history, team view,
   export, employee regularisation and HR/Super-admin manual attendance entries
 - `/api/branding*`: public company-branded sign-in assets and HR/Super-admin branding management
 - `/api/leave/*`: types, balances, requests, decisions and calendar
@@ -39,10 +40,13 @@ HR admins and Super-admins can set the tenant's scheduled location-check interva
 `PUT /api/settings/location-monitoring` (1–8 hours). The authenticated employee app polls
 `GET /api/attendance/location-monitor/status` and submits a due sample to
 `POST /api/attendance/location-monitor/check`. The server accepts checks only during an active
-office session and after separate monitoring consent. It stores a timestamp and inside/outside/
-unknown result, not the periodic coordinates. Three consecutive valid outside results create
-in-app notifications for that tenant's HR admins. A PWA cannot reliably obtain location while
-closed or hidden; this is foreground-only sampling, not continuous attendance proof.
+office session and after separate monitoring consent. The Android app also requests a scoped
+background token from `POST /api/attendance/location-monitor/background-token` and submits native
+Wi-Fi samples to `POST /api/attendance/location-monitor/background-wifi-sample`. The server matches
+SSID/BSSID and RSSI against HR-managed access points. It stores a timestamp and inside/outside/
+unknown result, not raw Wi-Fi values or periodic coordinates. Three consecutive scheduled outside
+results notify that tenant's HR admins. The PWA samples only while visible; Android uses an ongoing
+foreground service, which the OS or user can still stop.
 
 `GET /api/attendance/me/today` includes `location_points` for the authenticated employee's current
 day office check-ins and check-outs. These coordinates are not included in manager, team, history

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { api, setAuthHandlers, tokenStore } from '../api/client'
+import { isNativeAndroid, OfficeWifi } from '../native/officeWifi'
 
 const AuthContext = createContext(null)
 
@@ -47,6 +48,11 @@ export function AuthProvider({ children }) {
   }, [])
 
   const logout = useCallback(async () => {
+    if (isNativeAndroid()) {
+      try { await OfficeWifi.stopMonitoring() } catch (error) {
+        console.warn('Could not stop native Wi-Fi monitoring during logout.', error)
+      }
+    }
     try { await api.post('/auth/logout') } catch { /* token may already be invalid */ }
     clearSession()
   }, [clearSession])

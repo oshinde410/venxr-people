@@ -7,10 +7,10 @@ import { Link } from 'react-router-dom'
 import { api, errorMessage } from '../../api/client'
 import { useAuth } from '../../auth/AuthContext'
 import { useApi } from '../../hooks/useApi'
-import { explainGeoError } from '../../hooks/useGeolocation'
 import { useToast } from '../../components/Toast'
 import { Alert, Button, Card, Field, Loadable, PageHead, StatusChip } from '../../components/ui'
-import OfficeGeofenceEditor from './OfficeGeofenceEditor'
+import OfficeEditor from './OfficeEditor'
+import OfficeWifiManager from './OfficeWifiManager'
 import { todayISO } from '../../utils/format'
 
 function BrandingCard({ branding, onPreview, onPublished }) {
@@ -149,15 +149,16 @@ function PublishedScreen({ onBack }) {
 }
 
 export default function Settings() {
-  const { isSuperAdmin } = useAuth()
+  const { isAdmin, isSuperAdmin } = useAuth()
   const toast = useToast()
   const settings = useApi('/settings')
   const branding = useApi('/settings/branding')
-  const offices = useApi('/offices', { enabled: isSuperAdmin })
+  const offices = useApi('/offices', { enabled: isAdmin })
   const holidays = useApi('/holidays')
   const audit = useApi('/audit-logs')
   const [settingsForm, setSettingsForm] = useState(null)
   const [locationInterval, setLocationInterval] = useState('2')
+  const [presenceInterval, setPresenceInterval] = useState('5')
   const [officeModal, setOfficeModal] = useState(false)
   const [office, setOffice] = useState(null)
   const [holiday, setHoliday] = useState({ date: todayISO(), name: '' })
@@ -182,6 +183,12 @@ export default function Settings() {
     }
   }, [settings.data?.location_check_interval_hours])
 
+  useEffect(() => {
+    if (settings.data?.presence_check_interval_minutes) {
+      setPresenceInterval(String(settings.data.presence_check_interval_minutes))
+    }
+  }, [settings.data?.presence_check_interval_minutes])
+
   const openOffice = (item) => {
     setOffice(item || null)
     setOfficeModal(true)
@@ -205,9 +212,10 @@ export default function Settings() {
     try {
       await api.put('/settings/location-monitoring', {
         location_check_interval_hours: Number(locationInterval),
+        presence_check_interval_minutes: Number(presenceInterval),
       })
       settings.reload()
-      toast('Location check interval updated')
+      toast('Location check settings updated')
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
 
@@ -286,18 +294,30 @@ export default function Settings() {
           </Loadable>
         </Card>
       )}
-      {(!isSuperAdmin || section === 'work') && <Card title="Scheduled location checks">
+      {(!isSuperAdmin || section === 'work') && <Card title="Office location checks">
         <form className="row wrap" onSubmit={saveLocationInterval}>
-          <Field label="Check interval (hours)" hint="Between 1 and 8 hours. Checks are foreground-only and require each employee's consent.">
-            <input className="input" type="number" min="1" max="8" step="1"
+          <Field label="Scheduled check (hours)" htmlFor="location-interval"
+            hint="1–8 hours. HR is alerted after three outside results in a row.">
+            <input id="location-interval" className="input" type="number" min="1" max="8" step="1"
               value={locationInterval} onChange={(event) => setLocationInterval(event.target.value)} required />
           </Field>
-          <Button type="submit" loading={busy} disabled={!locationInterval || Number(locationInterval) < 1 || Number(locationInterval) > 8}>
-            Save interval
+          <Field label="Presence check (minutes)" htmlFor="presence-interval"
+            hint="2–30 minutes. Measures time outside the office while the app is open.">
+            <input id="presence-interval" className="input" type="number" min="2" max="30" step="1"
+              value={presenceInterval} onChange={(event) => setPresenceInterval(event.target.value)} required />
+          </Field>
+          <Button type="submit" loading={busy} disabled={!locationInterval || Number(locationInterval) < 1 || Number(locationInterval) > 8
+            || !presenceInterval || Number(presenceInterval) < 2 || Number(presenceInterval) > 30}>
+            Save
           </Button>
         </form>
+        <p className="tiny muted">
+          On Android, Wi-Fi checks continue while the app is closed with an ongoing notification. In the browser PWA,
+          checks run only while visible. Checks stop at check-out; missing Wi-Fi data is unknown, not outside.
+        </p>
       </Card>}
       {!isSuperAdmin && <BrandingCard branding={branding} />}
+      {!isSuperAdmin && <OfficeWifiManager offices={offices} />}
       {isSuperAdmin && section === 'work' && (
         <>
           <Card title="Work settings">
@@ -317,7 +337,10 @@ export default function Settings() {
             <Loadable {...offices}>
               <div className="list">{(offices.data || []).map((item) => (
                 <div className="list-item" key={item.id}>
-                  <div className="grow"><div className="bold">{item.name}</div><div className="tiny muted">{item.address || 'No address'} · {item.geofence_type === 'POLYGON' ? `Rectangle, ${item.boundary_buffer_m} m GPS buffer` : `${item.radius_m} m radius`}</div></div>
+                  <div className="grow"><div className="bold">{item.name}</div><div className="tiny muted">
+                    {item.address || 'No address'} · {item.geofence_type === 'POLYGON' ? `Rectangle (±${item.boundary_buffer_m} m)` : `${item.radius_m} m radius`}
+                    {' · '}{item.networks?.length ? `${item.networks.length} Wi-Fi network${item.networks.length === 1 ? '' : 's'}` : 'No Wi-Fi network'}
+                  </div></div>
                   <StatusChip status={item.is_active ? 'APPROVED' : 'CANCELLED'} />
                   <button type="button" className="icon-btn" aria-label={`Edit ${item.name}`} onClick={() => openOffice(item)}><Pencil size={16} /></button>
                   <a className="icon-btn" href={`https://www.google.com/maps?q=${item.latitude},${item.longitude}`} target="_blank" rel="noreferrer" aria-label="Open office in Google Maps"><ExternalLink size={18} /></a>
@@ -357,7 +380,7 @@ export default function Settings() {
       )}
       {isSuperAdmin && section === 'published' && <PublishedScreen onBack={() => setSection('hub')} />}
 
-      <OfficeGeofenceEditor open={officeModal} office={office} onClose={() => setOfficeModal(false)} onChanged={offices.reload} />
+      <OfficeEditor open={officeModal} office={office} onClose={() => setOfficeModal(false)} onChanged={offices.reload} />
     </div>
   )
 }

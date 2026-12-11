@@ -405,10 +405,11 @@ def test_only_super_admin_configures_offices(client, office, org):
     assert client.get("/api/offices", headers=auth(org["emp"])).status_code == 403
     assert client.get("/api/offices/geofences").status_code == 401
     geofences = client.get("/api/offices/geofences", headers=auth(org["emp"])).json()
+    circle = {"geofence_type": "CIRCLE", "boundary": None, "boundary_buffer_m": 20}
     assert {"id": office.id, "name": office.name, "latitude": office.latitude,
-            "longitude": office.longitude, "radius_m": office.radius_m} in geofences
+            "longitude": office.longitude, "radius_m": office.radius_m, **circle} in geofences
     assert {"id": created.json()["id"], "name": "New", "latitude": 18.5,
-            "longitude": 73.8, "radius_m": 150} in geofences
+            "longitude": 73.8, "radius_m": 150, **circle} in geofences
     assert all(item["id"] != inactive.json()["id"] for item in geofences)
 
 
