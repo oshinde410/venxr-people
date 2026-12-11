@@ -208,6 +208,89 @@ def test_public_registration_waits_for_company_approval(client, org):
     assert login(client, "new.person@venxr-test.com", "a-secure-password").status_code == 200
 
 
+def test_venxr_new_accounts_require_venxr_domain_but_demo_login_is_unchanged(client, db):
+    venxr = Organization(
+        name="Venxr", slug="venxr", email_domain="legacy.example", is_active=True,
+    )
+    db.add(venxr)
+    db.commit()
+    db.info["tenant_id"] = venxr.id
+    demo_admin = User(
+        tenant_id=venxr.id,
+        email="admin@example.com",
+        full_name="Demo Admin",
+        role=Role.SUPER_ADMIN,
+        password_hash=hash_password("password123"),
+        must_change_password=False,
+        is_active=True,
+        approval_status="APPROVED",
+    )
+    db.add(demo_admin)
+    db.commit()
+    db.info["tenant_id"] = 1
+
+    accepted = client.post("/api/auth/register", json={
+        "email": "new.person@venxr.tech",
+        "full_name": "New Person",
+        "password": "a-secure-password",
+        "requested_role": "EMPLOYEE",
+    })
+    assert accepted.status_code == 202
+    rejected = client.post("/api/auth/register", json={
+        "email": "another.person@example.com",
+        "full_name": "Another Person",
+        "password": "a-secure-password",
+        "requested_role": "EMPLOYEE",
+    })
+    assert rejected.status_code == 404
+
+    demo_login = login(client, "admin@example.com")
+    assert demo_login.status_code == 200
+    assert demo_login.json()["user"]["email"] == "admin@example.com"
+    assert login(client, "new.person@venxr.tech", "a-secure-password").status_code == 403
+
+    existing_demo_import = client.post(
+        "/api/employees/import",
+        headers=auth(demo_admin),
+        files={"file": ("existing.csv", "email,full_name\nadmin@example.com,Demo Admin\n", "text/csv")},
+    )
+    assert existing_demo_import.status_code == 200
+    assert existing_demo_import.json()["updated"] == 1
+    wrong_domain_import = client.post(
+        "/api/employees/import",
+        headers=auth(demo_admin),
+        files={"file": ("new.csv", "email,full_name\nnew@example.com,New Person\n", "text/csv")},
+    )
+    assert wrong_domain_import.status_code == 200
+    assert wrong_domain_import.json()["errors"] == 1
+
+    added_employee = client.post(
+        "/api/employees",
+        headers=auth(demo_admin),
+        json={"email": "new.employee@venxr.tech", "full_name": "New Employee"},
+    )
+    assert added_employee.status_code == 201, added_employee.text
+    wrong_domain_employee = client.post(
+        "/api/employees",
+        headers=auth(demo_admin),
+        json={"email": "wrong.domain@example.com", "full_name": "Wrong Domain"},
+    )
+    assert wrong_domain_employee.status_code == 400
+    change_domain = client.put(
+        "/api/settings",
+        headers=auth(demo_admin),
+        json={
+            "company_name": "Venxr",
+            "email_domain": "legacy.example",
+            "timezone": "Asia/Kolkata",
+            "max_gps_accuracy_m": 150,
+            "weekend_days": "6,7",
+            "location_check_interval_hours": 2,
+        },
+    )
+    assert change_domain.status_code == 400
+
+
 def test_tenant_user_and_employee_data_are_isolated(client, db, org):
     second_org = Organization(
         name="Other Company", slug="other-company", email_domain="other-company.com", is_active=True,

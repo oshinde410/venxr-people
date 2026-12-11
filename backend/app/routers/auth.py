@@ -17,6 +17,7 @@ from app.schemas.auth import (
 from app.schemas.common import Message, UserOut
 from app.security import create_access_token, hash_password, verify_password
 from app.services.notify import audit, notify_approvers
+from app.services.organizations import organization_for_email
 from app.services.ratelimit import login_limiter
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -40,11 +41,7 @@ def _lookup_user_by_email(db: Session, email: str) -> User | None:
 
 
 def _organization_for_email(db: Session, email: str) -> Organization | None:
-    domain = email.rsplit("@", 1)[-1].lower()
-    return db.scalar(select(Organization).where(
-        func.lower(Organization.email_domain) == domain,
-        Organization.is_active.is_(True),
-    ))
+    return organization_for_email(db, email)
 
 
 def _create_access_result(user: User) -> TokenOut:

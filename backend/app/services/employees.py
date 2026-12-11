@@ -14,6 +14,7 @@ from app.security import generate_temp_password, hash_password
 from app.services import hierarchy
 from app.services.notify import audit
 from app.services.email import EmailDeliveryError, send_employee_credentials
+from app.services.organizations import organization_email_domain
 
 CSV_COLUMNS = [
     "email", "full_name", "designation", "department", "manager_email", "role",
@@ -24,7 +25,8 @@ CSV_COLUMNS = [
 def check_email_domain(db: Session, email: str) -> None:
     tenant_id = db.info.get("tenant_id")
     organization = db.get(Organization, tenant_id) if tenant_id is not None else None
-    domain = organization.email_domain.lower() if organization and organization.email_domain else ""
+    allowed_domain = organization_email_domain(organization) if organization else None
+    domain = allowed_domain.lower() if allowed_domain else ""
     if domain and email.lower().rsplit("@", 1)[-1] != domain:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Only @{domain} email addresses can be added")
 
@@ -98,7 +100,6 @@ def import_csv(db: Session, actor: User, content: bytes) -> ImportResult:
         try:
             if not email or "@" not in email:
                 raise ValueError("Missing or invalid email")
-            check_email_domain(db, email)
             if not row.get("full_name"):
                 raise ValueError("Missing full_name")
             role = Role(row["role"].upper()) if row.get("role") else Role.EMPLOYEE

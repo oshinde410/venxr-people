@@ -15,9 +15,15 @@ def _alembic(args, db_url):
 
 
 def test_migration_matches_models(tmp_path):
-    url = f"sqlite:///{(tmp_path / 'mig.db').as_posix()}"
+    database_path = tmp_path / "mig.db"
+    url = f"sqlite:///{database_path.as_posix()}"
     up = _alembic(["upgrade", "head"], url)
     assert up.returncode == 0, up.stderr
+    with sqlite3.connect(database_path) as connection:
+        domain = connection.execute(
+            "SELECT email_domain FROM organizations WHERE slug = 'venxr'"
+        ).fetchone()
+        assert domain == ("venxr.tech",)
     check = _alembic(["check"], url)
     assert check.returncode == 0, check.stdout + check.stderr
     down = _alembic(["downgrade", "base"], url)

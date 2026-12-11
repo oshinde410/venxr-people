@@ -21,7 +21,9 @@ Organization onboarding:
 
 - `POST /api/auth/register-company` creates an organization and signs in its first Super-admin.
 - `POST /api/auth/register` creates a pending account for an email domain configured by an
-  organization. HR admins and Super-admins can review it through
+  organization. The default Venxr organization accepts new accounts only from `@venxr.tech`;
+  existing demo accounts (for example, `admin@example.com`) can still sign in. HR admins and
+  Super-admins can review requests through
   `GET /api/auth/registrations/pending` and the registration `approve`/`reject` endpoints.
 - `GET /api/auth/google/config` reports whether Google sign-in is configured; `POST /api/auth/google`
   verifies a Google Identity Services credential. Set `GOOGLE_CLIENT_ID` to enable it. New Google

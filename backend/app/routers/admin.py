@@ -17,6 +17,7 @@ from app.schemas.admin import (
 from app.schemas.common import Message
 from app.services.files import IMAGE_TYPES, file_response, save_upload
 from app.services.notify import audit
+from app.services.organizations import VENXR_EMAIL_DOMAIN, VENXR_ORGANIZATION_SLUG
 from app.services.settings import get_company_settings
 
 router = APIRouter(prefix="/api", tags=["admin"])
@@ -216,6 +217,11 @@ def update_settings(body: CompanySettingsIO, actor: User = Depends(require_super
     organization = db.get(Organization, settings.tenant_id)
     if organization is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    if organization.slug == VENXR_ORGANIZATION_SLUG and body.email_domain != VENXR_EMAIL_DOMAIN:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"Venxr work email domain is fixed to @{VENXR_EMAIL_DOMAIN}.",
+        )
     if body.email_domain:
         conflicting = db.scalar(select(Organization).where(
             Organization.email_domain == body.email_domain,

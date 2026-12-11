@@ -10,7 +10,8 @@ PostgreSQL database expires after 30 days. It is not suitable for company go-liv
 1. Push this repository to a private GitHub repository in your own account or organization.
 2. In Render, choose **New → Blueprint**, connect that repository, and select `render.yaml`.
 3. Review the resources and costs before applying. `ALLOWED_EMAIL_DOMAIN` is optional and is only
-   used to migrate/bootstrap the existing Venxr tenant; new organization domains are set in the app.
+   read by the historical Venxr migration; the current Venxr tenant is fixed to `venxr.tech`.
+   New organizations set their own email domain in the app.
    The blueprint sets `JWT_SECRET` to a generated secret and links `DATABASE_URL` to its Postgres
    service; never put secrets in `render.yaml` or source control.
 4. To enable Google sign-in, set `GOOGLE_CLIENT_ID` in the service environment (the Render

@@ -44,17 +44,21 @@ built PWA from the same origin.
 ## Organization onboarding
 
 - A new organization registers from the sign-in screen; its creator becomes its first Super-admin.
-- Employees request accounts using an email address on the organization's configured work domain.
+- New accounts for the default Venxr organization must use `@venxr.tech`. Existing demo accounts
+  such as `admin@example.com` remain unchanged and can still sign in. Other organizations use their
+  configured work email domain.
 - HR admins and Super-admins review requests under **Employees → Registration requests**.
 - Google sign-in is optional. Configure a Google Identity Services Web client ID as
   `GOOGLE_CLIENT_ID` and add the deployed app origin to its authorized JavaScript origins.
-- The Super-admin can update the organization's work email domain under **Offices & settings**.
+- Super-admins can update their organization's work email domain under **Offices & settings**;
+  Venxr's `@venxr.tech` domain is fixed.
 
 ## Environment
 
 Copy `backend/.env.example` to `backend/.env` and set `JWT_SECRET` and `DATABASE_URL`.
-`ALLOWED_EMAIL_DOMAIN` is retained for the legacy Venxr migration/bootstrap; organization domains
-are managed in the app. Set `GOOGLE_CLIENT_ID` to enable Google sign-in. Configure the `SMTP_*`
+`ALLOWED_EMAIL_DOMAIN` is retained for the historical Venxr migration; the current Venxr domain is
+fixed to `venxr.tech`. Other organization domains are managed in the app. Set `GOOGLE_CLIENT_ID` to
+enable Google sign-in. Configure the `SMTP_*`
 variables in `backend/.env.example` with a verified sender to deliver employee credentials and
 birthday/work-anniversary reminders. Same-origin deployment should leave `CORS_ORIGINS` empty.
 PostgreSQL is recommended for production. Periodic location samples are foreground-only and require

@@ -15,8 +15,8 @@ from pathlib import Path
 from sqlalchemy import func, select
 
 from app.database import SessionLocal
-from app.models import Organization
-from app.services.employees import find_by_email, import_csv
+from app.models import Organization, User
+from app.services.employees import import_csv
 
 
 def main() -> None:
@@ -27,17 +27,20 @@ def main() -> None:
     args = parser.parse_args()
 
     with SessionLocal() as db:
-        domain = args.actor_email.rsplit("@", 1)[-1].lower()
-        organization = db.scalar(select(Organization).where(
-            func.lower(Organization.email_domain) == domain,
-            Organization.is_active.is_(True),
-        ))
-        if organization is None:
-            sys.exit(f"No active organization is registered for @{domain}.")
-        db.info["tenant_id"] = organization.id
-        actor = find_by_email(db, args.actor_email)
+        actor_email = args.actor_email.strip().lower()
+        was_unscoped = db.info.get("allow_unscoped", False)
+        db.info["allow_unscoped"] = True
+        try:
+            actor = db.scalar(select(User).where(func.lower(User.email) == actor_email))
+        finally:
+            if not was_unscoped:
+                db.info.pop("allow_unscoped", None)
         if actor is None or not actor.is_admin:
             sys.exit(f"{args.actor_email} is not an admin account")
+        organization = db.get(Organization, actor.tenant_id)
+        if organization is None or not organization.is_active:
+            sys.exit(f"{args.actor_email} does not belong to an active organization.")
+        db.info["tenant_id"] = organization.id
         result = import_csv(db, actor, Path(args.csv_path).read_bytes())
 
     for row in result.rows:
