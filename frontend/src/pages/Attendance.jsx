@@ -74,13 +74,107 @@ function RegularisationModal({ target, onClose, onDone }) {
   )
 }
 
+function ManualAttendanceForm({ employees }) {
+  const toast = useToast()
+  const [employeeId, setEmployeeId] = useState('')
+  const [workDate, setWorkDate] = useState(todayISO())
+  const [checkInTime, setCheckInTime] = useState('09:00')
+  const [checkOutTime, setCheckOutTime] = useState('18:00')
+  const [mode, setMode] = useState('OFFICE')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const [created, setCreated] = useState(null)
+
+  const submit = async (event) => {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    setCreated(null)
+    try {
+      const { data } = await api.post('/attendance/admin/manual-entries', {
+        employee_id: Number(employeeId),
+        work_date: workDate,
+        check_in_time: checkInTime,
+        check_out_time: checkOutTime,
+        mode,
+        reason: reason.trim(),
+      })
+      const employee = employees.find((item) => item.id === Number(employeeId))
+      setCreated({ employeeName: employee?.full_name || 'Employee', session: data })
+      setReason('')
+      toast('Manual attendance added to employee history')
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card title="Add missed attendance">
+      <p className="small muted" style={{ marginBottom: 12 }}>
+        Add a completed attendance session directly to an employee's history. The entry is marked as HR-entered and recorded in the audit log.
+      </p>
+      {error && <Alert tone="danger">{error}</Alert>}
+      {created && <Alert tone="success">
+        Added {created.employeeName}'s {formatDateLong(created.session.work_date)} attendance:
+        {' '}{formatTime(created.session.check_in_at)} – {formatTime(created.session.check_out_at)}.
+      </Alert>}
+      <form className="grid-two" onSubmit={submit}>
+        <Field label="Employee" htmlFor="manual-employee">
+          <select id="manual-employee" className="input" value={employeeId}
+            onChange={(event) => setEmployeeId(event.target.value)} required>
+            <option value="">Select an employee</option>
+            {employees.map((employee) => (
+              <option key={employee.id} value={employee.id}>
+                {employee.full_name} ({employee.email}){employee.is_active ? '' : ' — inactive'}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Work date" htmlFor="manual-date">
+          <input id="manual-date" className="input" type="date" max={todayISO()}
+            value={workDate} onChange={(event) => setWorkDate(event.target.value)} required />
+        </Field>
+        <Field label="Check-in time" htmlFor="manual-check-in">
+          <input id="manual-check-in" className="input" type="time" value={checkInTime}
+            onChange={(event) => setCheckInTime(event.target.value)} required />
+        </Field>
+        <Field label="Check-out time" htmlFor="manual-check-out">
+          <input id="manual-check-out" className="input" type="time" value={checkOutTime}
+            onChange={(event) => setCheckOutTime(event.target.value)} required />
+        </Field>
+        <Field label="Attendance mode" htmlFor="manual-mode">
+          <select id="manual-mode" className="input" value={mode} onChange={(event) => setMode(event.target.value)}>
+            <option value="OFFICE">Office</option>
+            <option value="WFH">Work from home</option>
+          </select>
+        </Field>
+        <Field label="Reason (saved to audit log)" htmlFor="manual-reason">
+          <input id="manual-reason" className="input" value={reason}
+            onChange={(event) => setReason(event.target.value)} minLength={5} maxLength={1000} required />
+        </Field>
+        <div><Button type="submit" loading={busy}
+          disabled={!employeeId || !workDate || !checkInTime || !checkOutTime || checkOutTime <= checkInTime || reason.trim().length < 5}>
+          Add attendance
+        </Button></div>
+      </form>
+    </Card>
+  )
+}
+
 export default function Attendance() {
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
   const location = useLocation()
   const [today, setToday] = useState(null)
   const [regTarget, setRegTarget] = useState(null)
   const history = useApi('/attendance/me/history')
   const regs = useApi('/attendance/regularisations/me')
+  const employees = useApi('/employees', {
+    params: { include_inactive: true },
+    enabled: isAdmin,
+  })
 
   useEffect(() => {
     if (location.hash === '#missed') document.getElementById('missed')?.scrollIntoView({ behavior: 'smooth' })
@@ -92,6 +186,9 @@ export default function Attendance() {
     <div className="stack">
       <PageHead title="Attendance" subtitle="Check in at the office, or from anywhere on an approved WFH day." />
       <AttendanceCard onChange={(t) => { setToday(t); history.reload() }} />
+      {isAdmin && <Loadable {...employees}>
+        {employees.data && <ManualAttendanceForm employees={employees.data} />}
+      </Loadable>}
 
       {today?.missed_checkouts?.length > 0 && (
         <Card title="Missed check-outs" id="missed">
@@ -141,6 +238,7 @@ export default function Attendance() {
                     <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
                       {day.modes.includes('WFH') && <Chip>WFH</Chip>}
                       {day.has_missed_checkout && <Chip tone="warning">Missed</Chip>}
+                      {day.sessions?.some((session) => session.closed_by === 'ADMIN') && <Chip tone="warning">HR entered</Chip>}
                     </div>
                   </div>
                 </div>

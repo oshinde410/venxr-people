@@ -13,9 +13,11 @@ PostgreSQL database expires after 30 days. It is not suitable for company go-liv
    used to migrate/bootstrap the existing Venxr tenant; new organization domains are set in the app.
    The blueprint sets `JWT_SECRET` to a generated secret and links `DATABASE_URL` to its Postgres
    service; never put secrets in `render.yaml` or source control.
-4. To enable Google sign-in, set `GOOGLE_CLIENT_ID` in the service environment and add the exact
-   HTTPS application origin to the Google Identity Services Web client's authorized JavaScript
-   origins. Leave it unset to disable Google sign-in.
+4. To enable Google sign-in, set `GOOGLE_CLIENT_ID` in the service environment (the Render
+   blueprint marks it as a value to provide) and add the exact HTTPS application origin to the
+   Google Identity Services Web client's authorized JavaScript origins. The login page displays
+   Google sign-in only when this server-side setting is present. Leave it unset to disable Google
+   sign-in.
 5. Wait for the service deploy to complete and check `https://<service>.onrender.com/api/health`.
 6. To use the fictional demo accounts instead of creating a real Super-admin, follow the
    **Demo-only logins** section below. Otherwise, bootstrap the initial Super-admin. Free web

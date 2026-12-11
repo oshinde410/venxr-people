@@ -45,6 +45,12 @@ class CompanySettings(TenantScoped, Base):
     # Comma-separated ISO weekday numbers treated as non-working (6=Sat, 7=Sun).
     weekend_days: Mapped[str] = mapped_column(String(20), default="6,7")
     location_check_interval_hours: Mapped[int] = mapped_column(Integer, default=2)
+    logo_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("stored_files.id", name="fk_company_settings_logo_file", ondelete="SET NULL"),
+    )
+    login_background_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("stored_files.id", name="fk_company_settings_login_background_file", ondelete="SET NULL"),
+    )
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 

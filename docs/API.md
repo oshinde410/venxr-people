@@ -11,7 +11,8 @@ Major route groups:
 - `/api/offices`, `/api/settings`, `/api/holidays`, `/api/audit-logs`: company configuration
 - `/api/offices/geofences`: active office coordinates and radii for authenticated map previews
 - `/api/attendance/*`: check-in/out, foreground location-monitor status/samples, history, team view,
-  export and regularisation
+  export, employee regularisation and HR/Super-admin manual attendance entries
+- `/api/branding*`: public company-branded sign-in assets and HR/Super-admin branding management
 - `/api/leave/*`: types, balances, requests, decisions and calendar
 - `/api/wfh/*`: WFH requests and decisions
 - `/api/badges/*`, `/api/expenses/*`, `/api/policies/*`, `/api/goals/*`, `/api/appraisals/*`
@@ -45,6 +46,17 @@ closed or hidden; this is foreground-only sampling, not continuous attendance pr
 day office check-ins and check-outs. These coordinates are not included in manager, team, history
 or export responses. The attendance map uses OpenStreetMap tiles, whose requested areas can reveal
 approximate locations to the tile provider.
+
+HR admins and Super-admins can create a completed entry for a past attendance date through
+`POST /api/attendance/admin/manual-entries`. The endpoint accepts a tenant-local work date and
+check-in/check-out times, mode, employee ID, and reason; it rejects future, overlong, or overlapping
+sessions. Entries appear in the employee's normal history, are marked `closed_by: "ADMIN"`, notify
+the employee, and record the acting administrator and reason in the audit log.
+
+Company logo and login background are managed under `/api/settings/branding` by HR admins and
+Super-admins. Uploads accept JPEG, PNG, or WebP images up to 2 MB. `GET /api/branding?email_domain=...`
+returns only the public branding associated with that active organization email domain; its image
+URLs serve only the configured assets. Unconfigured images use the default Venxr appearance.
 
 Employee create/import operations generate temporary passwords and attempt to send a welcome email.
 Birthday and work-anniversary reminders are queued and sent on the organization's local date, from

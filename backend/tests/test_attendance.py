@@ -1,8 +1,11 @@
 """GPS attendance end to end through the API (M1)."""
 from datetime import date, datetime, timedelta, timezone
 
-from app.enums import RequestStatus, SessionStatus
-from app.models import AttendanceSession, LeaveRequest, LocationCheck, Notification, Office, WfhDate, WfhRequest
+from app.enums import RequestStatus, Role, SessionStatus
+from app.models import (
+    AttendanceSession, AuditLog, LeaveRequest, LocationCheck, Notification, Office, Organization, User, WfhDate,
+    WfhRequest,
+)
 from tests.conftest import auth, north_of_office
 
 
@@ -174,6 +177,91 @@ def test_check_out_without_check_in(client, office, org, frozen):
     res = check_out(client, org["emp"])
     assert res.status_code == 409 and res.json()["detail"]["code"] == "NOT_CHECKED_IN"
 
+
+def test_hr_manual_attendance_is_audited_and_appears_in_employee_history(client, db, org, frozen):
+    response = client.post(
+        "/api/attendance/admin/manual-entries",
+        headers=auth(org["hr"]),
+        json={
+            "employee_id": org["emp"].id,
+            "work_date": "2025-12-09",
+            "check_in_time": "09:00",
+            "check_out_time": "17:30",
+            "mode": "OFFICE",
+            "reason": "Employee forgot to check in",
+        },
+    )
+    assert response.status_code == 201, response.text
+    entry = response.json()
+    assert entry["status"] == "COMPLETED" and entry["closed_by"] == "ADMIN"
+    assert entry["minutes"] == 510
+
+    history = client.get(
+        "/api/attendance/me/history",
+        headers=auth(org["emp"]),
+        params={"start": "2025-12-09", "end": "2025-12-09"},
+    )
+    assert history.status_code == 200
+    assert history.json()[0]["sessions"][0]["id"] == entry["id"]
+    assert history.json()[0]["sessions"][0]["closed_by"] == "ADMIN"
+
+    audit = db.query(AuditLog).filter_by(action="attendance.manual_entry_created").one()
+    assert audit.actor_id == org["hr"].id
+    assert audit.details["reason"] == "Employee forgot to check in"
+    notice = db.query(Notification).filter_by(user_id=org["emp"].id).one()
+    assert "added attendance" in notice.body
+
+
+def test_manual_attendance_rejects_employee_actor_overlap_and_future_checkout(client, db, org, frozen):
+    path = "/api/attendance/admin/manual-entries"
+    body = {
+        "employee_id": org["emp"].id,
+        "work_date": "2025-12-09",
+        "check_in_time": "09:00",
+        "check_out_time": "17:30",
+        "reason": "Forgotten punch",
+    }
+    assert client.post(path, headers=auth(org["emp"]), json=body).status_code == 403
+    assert client.post(path, headers=auth(org["hr"]), json=body).status_code == 201
+    assert client.post(path, headers=auth(org["hr"]), json=body).status_code == 409
+
+    future = {**body, "work_date": "2025-12-10", "check_out_time": "18:00"}
+    response = client.post(path, headers=auth(org["hr"]), json=future)
+    assert response.status_code == 400
+    assert "future" in response.json()["detail"]
+
+
+def test_hr_cannot_add_manual_attendance_for_another_tenant(client, db, org):
+    other_org = Organization(
+        name="Other Company", slug="manual-other-company", email_domain="manual-other.test", is_active=True,
+    )
+    db.add(other_org)
+    db.commit()
+    db.info["tenant_id"] = other_org.id
+    other_employee = User(
+        tenant_id=other_org.id,
+        email="person@manual-other.test",
+        full_name="Other Person",
+        role=Role.EMPLOYEE,
+        password_hash="unused-test-password",
+        must_change_password=False,
+    )
+    db.add(other_employee)
+    db.commit()
+    db.info["tenant_id"] = 1
+
+    response = client.post(
+        "/api/attendance/admin/manual-entries",
+        headers=auth(org["hr"]),
+        json={
+            "employee_id": other_employee.id,
+            "work_date": "2025-12-09",
+            "check_in_time": "09:00",
+            "check_out_time": "17:00",
+            "reason": "Employee forgot to check in",
+        },
+    )
+    assert response.status_code == 404
 
 def test_check_out_from_anywhere_and_minutes_are_exact(client, db, office, org, frozen):
     assert check_in(client, org["emp"], pos(10)).status_code == 200

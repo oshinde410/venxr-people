@@ -34,9 +34,15 @@ export default function Layout() {
   const { pathname } = useLocation()
   const online = useOnline()
   const { data: notes } = useApi('/notifications')
+  const emailDomain = auth.user?.email?.split('@').pop()
+  const { data: branding } = useApi('/branding', {
+    params: { email_domain: emailDomain || '' },
+    enabled: Boolean(emailDomain),
+  })
   const items = navItems(auth)
   const mobileItems = [...items.filter((i) => i.mobile), { to: '/more', label: 'More', icon: LayoutGrid }]
   const isHome = pathname === '/'
+  const brandName = branding?.company_name || 'venxr'
   const headerTitle = pathname.startsWith('/admin/employees') ? 'Employees'
     : pathname.startsWith('/admin/leave') ? 'Leave setup'
       : pathname.startsWith('/admin/settings') ? (auth.isSuperAdmin ? 'Office setup' : 'Holidays & audit')
@@ -62,9 +68,9 @@ export default function Layout() {
     <div className="app">
       <LocationMonitor />
       <header className="topbar">
-        <Link to="/" className="brand" aria-label="Venxr People home">
-          {isHome ? <Logo size={24} color="#FFFFFF" /> : <ChevronLeft size={22} aria-hidden />}
-          <span className="brand-name">{isHome ? <>venxr <span>people</span></> : headerTitle}</span>
+        <Link to="/" className="brand" aria-label={`${brandName} People home`}>
+          {isHome ? <Logo size={24} color="#FFFFFF" src={branding?.logo_url || undefined} tint={!branding?.logo_url} /> : <ChevronLeft size={22} aria-hidden />}
+          <span className="brand-name">{isHome ? <>{brandName} <span>people</span></> : headerTitle}</span>
         </Link>
         <div className="row" style={{ gap: 0 }}>
           <Link to="/notifications" className="icon-btn" aria-label={`Notifications${notes?.unread ? `, ${notes.unread} unread` : ''}`}>

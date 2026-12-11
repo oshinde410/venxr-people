@@ -1,10 +1,10 @@
 import math
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.enums import AttendanceMode, CheckoutLocationStatus, SessionStatus
+from app.enums import AttendanceMode, CheckoutLocationStatus, ClosedBy, SessionStatus
 from app.schemas.common import UserBrief
 
 
@@ -42,6 +42,7 @@ class SessionOut(BaseModel):
     office_name: str | None
     check_in_at: datetime
     check_out_at: datetime | None
+    closed_by: ClosedBy | None
     distance_m: float | None
     checkout_location: CheckoutLocationStatus | None
     minutes: int
@@ -50,7 +51,7 @@ class SessionOut(BaseModel):
     def of(cls, s, minutes: int) -> "SessionOut":
         return cls(id=s.id, work_date=s.work_date, mode=s.mode, status=s.status,
                    office_name=s.office.name if s.office else None, check_in_at=s.check_in_at,
-                   check_out_at=s.check_out_at, distance_m=s.check_in_distance_m,
+                   check_out_at=s.check_out_at, closed_by=s.closed_by, distance_m=s.check_in_distance_m,
                    checkout_location=s.check_out_location_status, minutes=minutes)
 
 
@@ -156,6 +157,36 @@ class RegularisationIn(BaseModel):
         for value in (self.requested_check_in, self.requested_check_out):
             if value is not None and value.tzinfo is None:
                 raise ValueError("Times must include a timezone offset")
+        return self
+
+
+class ManualAttendanceIn(BaseModel):
+    employee_id: int = Field(gt=0)
+    work_date: date
+    check_in_time: time
+    check_out_time: time
+    mode: AttendanceMode = AttendanceMode.OFFICE
+    reason: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("check_in_time", "check_out_time")
+    @classmethod
+    def local_times_have_no_offset(cls, value: time) -> time:
+        if value.tzinfo is not None:
+            raise ValueError("Times must be local wall-clock times without a timezone offset")
+        return value
+
+    @field_validator("reason")
+    @classmethod
+    def nonblank_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 5:
+            raise ValueError("Reason must contain at least five non-space characters")
+        return value
+
+    @model_validator(mode="after")
+    def check_times(self):
+        if self.check_out_time <= self.check_in_time:
+            raise ValueError("Check-out time must be after check-in time on the same date")
         return self
 
 

@@ -16,7 +16,11 @@ function loadGoogleIdentity() {
       script.async = true
       script.defer = true
       script.onload = resolve
-      script.onerror = () => reject(new Error('Google sign-in could not be loaded.'))
+      script.onerror = () => {
+        googleScriptPromise = undefined
+        script.remove()
+        reject(new Error('Google sign-in could not be loaded.'))
+      }
       document.head.appendChild(script)
     })
   }
@@ -36,6 +40,40 @@ export default function Login() {
   const [message, setMessage] = useState(null)
   const [busy, setBusy] = useState(false)
   const [googleStatus, setGoogleStatus] = useState('loading')
+  const [googleAttempt, setGoogleAttempt] = useState(0)
+  const [branding, setBranding] = useState(null)
+  const [brandingStatus, setBrandingStatus] = useState('idle')
+
+  useEffect(() => {
+    const domain = email.trim().toLowerCase().split('@')[1]
+    if (!domain || !domain.includes('.')) {
+      setBranding(null)
+      setBrandingStatus('idle')
+      return undefined
+    }
+
+    let cancelled = false
+    setBrandingStatus('loading')
+    const timer = window.setTimeout(() => {
+      api.get('/branding', { params: { email_domain: domain } })
+        .then(({ data }) => {
+          if (!cancelled) {
+            setBranding(data)
+            setBrandingStatus('ready')
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setBranding(null)
+            setBrandingStatus('error')
+          }
+        })
+    }, 350)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [email])
 
   const finishGoogleSignIn = useCallback(async (credential) => {
     setBusy(true)
@@ -75,7 +113,7 @@ export default function Login() {
         size: 'large',
         shape: 'pill',
         text: 'continue_with',
-        width: Math.min(googleButton.current.clientWidth, 400),
+        width: Math.min(googleButton.current.clientWidth || 320, 400),
       })
       setGoogleStatus('ready')
     }).catch((err) => {
@@ -85,7 +123,7 @@ export default function Login() {
       }
     })
     return () => { cancelled = true }
-  }, [finishGoogleSignIn])
+  }, [finishGoogleSignIn, googleAttempt])
 
   if (user) return <Navigate to="/" replace />
 
@@ -131,20 +169,26 @@ export default function Login() {
   const isLogin = mode === 'login'
   const isCompany = mode === 'company'
   const title = isLogin ? 'Sign in' : isCompany ? 'Create your organization' : 'Request an account'
+  const brandName = branding?.company_name || 'venxr'
+  const backgroundStyle = branding?.login_background_url ? {
+    backgroundImage: `linear-gradient(rgba(7, 24, 43, .76), rgba(7, 24, 43, .76)), url("${branding.login_background_url}")`,
+    backgroundPosition: 'center',
+    backgroundSize: 'cover',
+  } : undefined
 
   return (
-    <div className="auth-wrap">
-      <div className="auth-brand">
+    <div className="auth-wrap" style={backgroundStyle}>
+      <div className="auth-brand" style={backgroundStyle}>
         <div className="row" style={{ justifyContent: 'center', gap: 12 }}>
-          <Logo size={34} color="#FFFFFF" />
-          <span className="brand-name">venxr <span>people</span></span>
+          <Logo size={34} color="#FFFFFF" src={branding?.logo_url || undefined} tint={!branding?.logo_url} />
+          <span className="brand-name">{brandName} <span>people</span></span>
         </div>
         <p>Attendance, leave and everything HR — in one place.</p>
       </div>
       <div className="auth-card stack">
         <div className="auth-tabs" role="tablist" aria-label="Account options">
           <button type="button" role="tab" aria-selected={isLogin} onClick={() => changeMode('login')}>Sign in</button>
-          <button type="button" role="tab" aria-selected={mode === 'register'} onClick={() => changeMode('register')}>Join company</button>
+          <button type="button" role="tab" aria-selected={mode === 'register'} onClick={() => changeMode('register')}>Register</button>
           <button type="button" role="tab" aria-selected={isCompany} onClick={() => changeMode('company')}>New company</button>
         </div>
         <h1>{title}</h1>
@@ -189,9 +233,22 @@ export default function Login() {
         <div className="auth-divider"><span>or</span></div>
         <div ref={googleButton} className="auth-google" aria-label="Continue with Google" />
         {googleStatus === 'unconfigured' && (
-          <p className="small muted center">Google sign-in is not configured for this deployment.</p>
+          <p className="small muted center">
+            Google sign-in is disabled. The deployment administrator must set GOOGLE_CLIENT_ID and authorize this app's HTTPS origin in Google Cloud.
+          </p>
         )}
         {googleStatus === 'loading' && <p className="small muted center">Loading Google sign-in…</p>}
+        {googleStatus === 'unavailable' && (
+          <div className="center">
+            <p className="small muted">Google sign-in could not be loaded. Check your connection and try again.</p>
+            <Button size="sm" variant="secondary" onClick={() => {
+              setError(null)
+              setGoogleStatus('loading')
+              setGoogleAttempt((attempt) => attempt + 1)
+            }}>Retry Google sign-in</Button>
+          </div>
+        )}
+        {brandingStatus === 'error' && <p className="small muted center">Company branding could not be loaded; using the default appearance.</p>}
       </div>
     </div>
   )

@@ -1,15 +1,15 @@
 """GPS attendance endpoints (module M1)."""
 import csv
 import io
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.deps import get_current_user, require_manager_or_admin
+from app.deps import get_current_user, require_admin, require_manager_or_admin
 from app.enums import AttendanceMode, ClosedBy, RequestStatus, Role, SessionStatus
 from app.models import (
     AttendanceSession, LeaveRequest, LocationCheck, Office, RegularisationRequest,
@@ -17,8 +17,8 @@ from app.models import (
 )
 from app.schemas.attendance import (
     AttendanceLocationOut, CheckInIn, CheckOutIn, DaySummary, DecisionIn, RegularisationIn,
-    LocationCheckIn, LocationCheckOut, LocationMonitorOut, RegularisationOut, SessionOut, TeamDayOut,
-    TeamRow, TodayOut,
+    LocationCheckIn, LocationCheckOut, LocationMonitorOut, ManualAttendanceIn, RegularisationOut,
+    SessionOut, TeamDayOut, TeamRow, TodayOut,
 )
 from app.schemas.common import UserBrief
 from app.services import clock, hierarchy
@@ -129,6 +129,75 @@ def do_check_out(body: CheckOutIn, user: User = Depends(get_current_user), db: S
 @router.get("/me/today", response_model=TodayOut)
 def my_today(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return _today_payload(db, user)
+
+
+@router.post("/admin/manual-entries", response_model=SessionOut, status_code=status.HTTP_201_CREATED)
+def add_manual_attendance(
+    body: ManualAttendanceIn,
+    actor: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Create an audited completed session for an employee in the actor's organization."""
+    employee = db.get(User, body.employee_id)
+    if employee is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
+
+    tz = clock.company_tz(db)
+    today = clock.today_local(db)
+    if body.work_date > today:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Attendance cannot be added for a future date")
+
+    local_check_in = datetime.combine(body.work_date, body.check_in_time).replace(tzinfo=tz)
+    local_check_out = datetime.combine(body.work_date, body.check_out_time).replace(tzinfo=tz)
+    check_in_at = local_check_in.astimezone(timezone.utc)
+    check_out_at = local_check_out.astimezone(timezone.utc)
+    if check_out_at > clock.now_utc():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Check-out time cannot be in the future")
+    if check_out_at - check_in_at > MAX_REGULARISED_SESSION:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A session cannot be longer than 16 hours")
+
+    overlap = db.scalar(select(AttendanceSession.id).where(
+        AttendanceSession.user_id == employee.id,
+        AttendanceSession.work_date == body.work_date,
+        AttendanceSession.check_in_at < check_out_at,
+        or_(AttendanceSession.check_out_at.is_(None), AttendanceSession.check_out_at > check_in_at),
+    ).limit(1))
+    if overlap is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This time overlaps an existing attendance session for the employee",
+        )
+
+    session = AttendanceSession(
+        user_id=employee.id,
+        work_date=body.work_date,
+        mode=body.mode,
+        status=SessionStatus.COMPLETED,
+        check_in_at=check_in_at,
+        check_out_at=check_out_at,
+        check_out_location_status=None,
+        closed_by=ClosedBy.ADMIN,
+    )
+    db.add(session)
+    db.flush()
+    details = {
+        "employee_id": employee.id,
+        "employee_email": employee.email,
+        "work_date": body.work_date.isoformat(),
+        "check_in_at": check_in_at.isoformat(),
+        "check_out_at": check_out_at.isoformat(),
+        "mode": body.mode.value,
+        "reason": body.reason.strip(),
+    }
+    audit(db, actor, "attendance.manual_entry_created", "attendance_session", session.id, details)
+    notify(
+        db, employee.id, "Attendance added by HR",
+        f"{actor.full_name} added attendance for {body.work_date:%d %b}: "
+        f"{body.check_in_time:%H:%M}–{body.check_out_time:%H:%M}.",
+        "/attendance",
+    )
+    db.commit()
+    return SessionOut.of(session, session_minutes(session, clock.now_utc()))
 
 
 def _active_monitor_session(db: Session, user: User) -> AttendanceSession | None:

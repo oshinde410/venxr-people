@@ -26,6 +26,7 @@ class SessionStatus(StrEnum):
 class ClosedBy(StrEnum):
     USER = "USER"
     REGULARISATION = "REGULARISATION"
+    ADMIN = "ADMIN"
 
 
 class CheckoutLocationStatus(StrEnum):

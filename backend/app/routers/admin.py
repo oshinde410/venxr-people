@@ -1,22 +1,152 @@
 """Company configuration: office geofences, settings, holidays and the audit log."""
 from datetime import date
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.deps import get_current_user, require_admin, require_super_admin
-from app.models import AuditLog, Holiday, Office, Organization, User
+from app.models import AuditLog, CompanySettings, Holiday, Office, Organization, StoredFile, User
 from app.schemas.admin import (
     CompanySettingsIO, HolidayIn, HolidayOut, LocationMonitoringIn, OfficeGeofenceOut, OfficeIn, OfficeOut,
 )
 from app.schemas.common import Message
+from app.services.files import IMAGE_TYPES, file_response, save_upload
 from app.services.notify import audit
 from app.services.settings import get_company_settings
 
 router = APIRouter(prefix="/api", tags=["admin"])
+
+
+class BrandingOut(BaseModel):
+    company_name: str | None = None
+    logo_url: str | None = None
+    login_background_url: str | None = None
+
+
+def _branding_file_id(settings: CompanySettings, asset: Literal["logo", "login-background"]) -> int | None:
+    return settings.logo_file_id if asset == "logo" else settings.login_background_file_id
+
+
+def _branding_url(organization: Organization, file_id: int | None, asset: str) -> str | None:
+    if file_id is None:
+        return None
+    return f"/api/branding/assets/{organization.slug}/{asset}?v={file_id}"
+
+
+def _branding_out(db: Session, organization: Organization, settings: CompanySettings | None) -> BrandingOut:
+    if settings is None:
+        return BrandingOut(company_name=organization.name)
+    logo = db.get(StoredFile, settings.logo_file_id) if settings.logo_file_id else None
+    background = db.get(StoredFile, settings.login_background_file_id) if settings.login_background_file_id else None
+    return BrandingOut(
+        company_name=settings.company_name,
+        logo_url=_branding_url(organization, logo.id, "logo")
+        if logo is not None and logo.tenant_id == organization.id else None,
+        login_background_url=_branding_url(organization, background.id, "login-background")
+        if background is not None and background.tenant_id == organization.id else None,
+    )
+
+
+# ---------- Public company branding ----------
+
+@router.get("/branding", response_model=BrandingOut)
+def public_branding(email_domain: str = Query(default="", max_length=253), db: Session = Depends(get_db)):
+    """Return only public branding for the active organization matching an email domain."""
+    domain = email_domain.strip().lower().rstrip(".")
+    organization = db.scalar(select(Organization).where(
+        Organization.email_domain == domain,
+        Organization.is_active.is_(True),
+    )) if domain else None
+    if organization is None:
+        return BrandingOut()
+    db.info["tenant_id"] = organization.id
+    settings = db.scalar(select(CompanySettings).where(CompanySettings.tenant_id == organization.id))
+    return _branding_out(db, organization, settings)
+
+
+@router.get("/branding/assets/{slug}/{asset}")
+def public_branding_asset(slug: str, asset: Literal["logo", "login-background"], db: Session = Depends(get_db)):
+    organization = db.scalar(select(Organization).where(
+        Organization.slug == slug,
+        Organization.is_active.is_(True),
+    ))
+    if organization is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Branding asset not found")
+    db.info["tenant_id"] = organization.id
+    settings = db.scalar(select(CompanySettings).where(CompanySettings.tenant_id == organization.id))
+    file_id = _branding_file_id(settings, asset) if settings else None
+    stored = db.get(StoredFile, file_id) if file_id else None
+    if stored is None or stored.tenant_id != organization.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Branding asset not found")
+    return file_response(stored)
+
+
+# ---------- Company branding administration ----------
+
+@router.get("/settings/branding", response_model=BrandingOut)
+def read_branding(actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    organization = db.get(Organization, actor.tenant_id)
+    if organization is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    return _branding_out(db, organization, get_company_settings(db))
+
+
+@router.post("/settings/branding/{asset}", response_model=BrandingOut)
+async def upload_branding(
+    asset: Literal["logo", "login-background"],
+    file: UploadFile = File(...),
+    actor: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    allowed_image_types = IMAGE_TYPES - {"image/heic", "image/heif"}
+    stored = await save_upload(db, file, actor, allowed_image_types, get_settings().max_photo_bytes)
+    settings = get_company_settings(db)
+    old_file_id = _branding_file_id(settings, asset)
+    if asset == "logo":
+        settings.logo_file_id = stored.id
+    else:
+        settings.login_background_file_id = stored.id
+    db.flush()
+    old_file = db.get(StoredFile, old_file_id) if old_file_id else None
+    if old_file is not None and old_file.tenant_id == actor.tenant_id:
+        db.delete(old_file)
+    audit(db, actor, f"settings.branding_{asset.replace('-', '_')}_updated",
+          "stored_file", stored.id, {"previous_file_id": old_file_id})
+    db.commit()
+    organization = db.get(Organization, actor.tenant_id)
+    if organization is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    return _branding_out(db, organization, settings)
+
+
+@router.delete("/settings/branding/{asset}", response_model=BrandingOut)
+def delete_branding(
+    asset: Literal["logo", "login-background"],
+    actor: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    settings = get_company_settings(db)
+    old_file_id = _branding_file_id(settings, asset)
+    if asset == "logo":
+        settings.logo_file_id = None
+    else:
+        settings.login_background_file_id = None
+    db.flush()
+    old_file = db.get(StoredFile, old_file_id) if old_file_id else None
+    if old_file is not None and old_file.tenant_id == actor.tenant_id:
+        db.delete(old_file)
+    audit(db, actor, f"settings.branding_{asset.replace('-', '_')}_removed",
+          "stored_file", old_file_id)
+    db.commit()
+    organization = db.get(Organization, actor.tenant_id)
+    if organization is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    return _branding_out(db, organization, settings)
 
 
 # ---------- Offices and geofences ----------

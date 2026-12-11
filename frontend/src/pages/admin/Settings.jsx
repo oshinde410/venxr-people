@@ -9,6 +9,87 @@ import { Alert, Button, Card, Field, Loadable, Modal, PageHead, StatusChip } fro
 import MapPreview from '../../components/MapPreview'
 import { todayISO } from '../../utils/format'
 
+function BrandingCard() {
+  const toast = useToast()
+  const branding = useApi('/settings/branding')
+  const [busyAsset, setBusyAsset] = useState(null)
+  const [error, setError] = useState(null)
+
+  const upload = async (asset, file) => {
+    if (!file) return
+    const form = new FormData()
+    form.append('file', file)
+    setBusyAsset(asset)
+    setError(null)
+    try {
+      const { data } = await api.post(`/settings/branding/${asset}`, form)
+      branding.setData(data)
+      toast(asset === 'logo' ? 'Company logo updated' : 'Login background updated')
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusyAsset(null)
+    }
+  }
+
+  const remove = async (asset) => {
+    setBusyAsset(asset)
+    setError(null)
+    try {
+      const { data } = await api.delete(`/settings/branding/${asset}`)
+      branding.setData(data)
+      toast(asset === 'logo' ? 'Company logo removed' : 'Login background removed')
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusyAsset(null)
+    }
+  }
+
+  return (
+    <Card title="Company branding">
+      <p className="small muted" style={{ marginBottom: 12 }}>
+        These images are shown to people signing in with your company email domain. Use JPG, PNG, or WebP up to 2 MB.
+      </p>
+      {error && <Alert tone="danger">{error}</Alert>}
+      <Loadable {...branding}>
+        {branding.data && <div className="grid-two">
+          <div className="stack-sm">
+            <strong>Company logo</strong>
+            {branding.data.logo_url
+              ? <img src={branding.data.logo_url} alt="Company logo preview" style={{ width: 140, height: 72, objectFit: 'contain' }} />
+              : <span className="tiny muted">Venxr logo will be used until you upload one.</span>}
+            <Field label="Upload logo">
+              <input className="input" type="file" accept="image/jpeg,image/png,image/webp"
+                disabled={Boolean(busyAsset)} onChange={(event) => {
+                  upload('logo', event.target.files?.[0])
+                  event.target.value = ''
+                }} />
+            </Field>
+            {branding.data.logo_url && <Button size="sm" variant="danger" loading={busyAsset === 'logo'}
+              disabled={Boolean(busyAsset)} onClick={() => remove('logo')}>Remove logo</Button>}
+          </div>
+          <div className="stack-sm">
+            <strong>Login background</strong>
+            {branding.data.login_background_url
+              ? <img src={branding.data.login_background_url} alt="Login background preview" style={{ width: '100%', height: 120, objectFit: 'cover', borderRadius: 8 }} />
+              : <span className="tiny muted">The default login background will be used.</span>}
+            <Field label="Upload background image">
+              <input className="input" type="file" accept="image/jpeg,image/png,image/webp"
+                disabled={Boolean(busyAsset)} onChange={(event) => {
+                  upload('login-background', event.target.files?.[0])
+                  event.target.value = ''
+                }} />
+            </Field>
+            {branding.data.login_background_url && <Button size="sm" variant="danger" loading={busyAsset === 'login-background'}
+              disabled={Boolean(busyAsset)} onClick={() => remove('login-background')}>Remove background</Button>}
+          </div>
+        </div>}
+      </Loadable>
+    </Card>
+  )
+}
+
 export default function Settings() {
   const { isSuperAdmin } = useAuth()
   const toast = useToast()
@@ -110,6 +191,7 @@ export default function Settings() {
           </Button>
         </form>
       </Card>
+      <BrandingCard />
       {isSuperAdmin && (
         <>
           <Card title="Company settings">
