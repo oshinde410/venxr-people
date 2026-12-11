@@ -24,7 +24,7 @@ npm run dev
 ```
 
 Open `http://localhost:5173`. Demo accounts are listed by `scripts/seed_demo.py`; all use `Demo@12345`.
-The demo seed refuses to run when `ENVIRONMENT=production`.
+Production demo seeding requires `DEMO_MODE=true` and a `DEMO_PASSWORD` of at least 12 characters.
 
 ## Verification
 
@@ -48,6 +48,7 @@ Copy `backend/.env.example` to `backend/.env` and set at least `JWT_SECRET`,
 
 More detail:
 
+- [Project structure and implementation guide](docs/PROJECT_GUIDE.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [API](docs/API.md)
 - [Deployment](docs/DEPLOYMENT.md)

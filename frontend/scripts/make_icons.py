@@ -1,6 +1,5 @@
-"""Generate placeholder PWA icons (navy tile + white starburst) with only the standard library.
+"""Generate Venxr PWA icons with only the Python standard library.
 
-Replace public/icons/*.png with the official Venxr logo files when the mentor shares them.
 Run: python scripts/make_icons.py
 """
 import math
@@ -10,7 +9,6 @@ from pathlib import Path
 
 NAVY = (5, 5, 69)
 WHITE = (255, 255, 255)
-SKY = (131, 194, 248)
 OUT = Path(__file__).resolve().parent.parent / "public" / "icons"
 
 
@@ -30,34 +28,33 @@ def seg_dist(px, py, ax, ay, bx, by):
 
 
 def render(size: int, scale: float) -> list:
-    """`scale` shrinks the mark for maskable icons (safe zone)."""
+    """Render the supplied eight-ray mark; `scale` preserves the maskable safe zone."""
     c = size / 2
-    r = size * 0.30 * scale
-    thick = size * 0.055 * scale
-    spokes = []
-    for k in range(4):  # 8-point starburst like the Venxr mark
-        a = math.pi * k / 4
-        spokes.append((c - r * math.cos(a), c - r * math.sin(a), c + r * math.cos(a), c + r * math.sin(a)))
+    unit = size / 200 * scale
+    thick = size * 0.075 * scale
+    rays = [
+        (120, 60, 141, 2), (84, 60, 68, 27), (60, 78, 3, 56), (79, 113, 28, 134),
+        (80, 140, 57, 194), (118, 126, 140, 176), (142, 118, 198, 145), (122, 82, 176, 62),
+    ]
+    rays = [
+        (c + (x1 - 100) * unit, c + (y1 - 100) * unit,
+         c + (x2 - 100) * unit, c + (y2 - 100) * unit)
+        for x1, y1, x2, y2 in rays
+    ]
     ss = 3
     rows = []
     for y in range(size):
         row = []
         for x in range(size):
             hits = 0
-            sky = 0
             for sy in range(ss):
                 for sx in range(ss):
                     px, py = x + (sx + 0.5) / ss, y + (sy + 0.5) / ss
-                    if any(seg_dist(px, py, *s) <= thick / 2 for s in spokes):
+                    if any(seg_dist(px, py, *ray) <= thick / 2 for ray in rays):
                         hits += 1
-                    elif math.hypot(px - c, py - c) <= thick * 0.9:
-                        sky += 1
             n = ss * ss
-            col = []
-            for i in range(3):
-                v = (NAVY[i] * (n - hits - sky) + WHITE[i] * hits + SKY[i] * sky) / n
-                col.append(int(round(v)))
-            row.append(tuple(col))
+            coverage = hits / n
+            row.append(tuple(round(WHITE[i] * (1 - coverage) + NAVY[i] * coverage) for i in range(3)))
         rows.append(row)
     return rows
 
