@@ -60,7 +60,7 @@ export default function LocationMonitor() {
             position: null,
             location_status: error.code === 'DENIED' ? 'DENIED' : 'UNAVAILABLE',
           }
-          toast('A scheduled location check could not get a GPS fix; it will not count as an outside result.', 'error')
+          console.warn('Scheduled location check could not get a GPS fix.', error.code || 'UNKNOWN')
         } finally {
           geo.reset()
         }
@@ -74,7 +74,10 @@ export default function LocationMonitor() {
         if (error.response?.status !== 409 && error.response?.status !== 429
             && Date.now() - lastErrorAt.current > 10 * 60_000) {
           lastErrorAt.current = Date.now()
-          toast('Scheduled location check could not be completed. It will retry while the app is open.', 'error')
+          console.warn('Scheduled location check could not be completed; it will retry while the app is open.', {
+            status: error.response?.status || null,
+            code: error.code || null,
+          })
         }
         schedule()
       } finally {
