@@ -1,11 +1,10 @@
-from datetime import date, datetime
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.common import ORMModel
 from app.services.geofence import normalize_boundary
-from app.schemas.network import WifiAccessPointIn
 
 
 class OfficeIn(BaseModel):
@@ -22,7 +21,6 @@ class OfficeIn(BaseModel):
     radius_m: int = Field(default=100, ge=20, le=5000)
     boundary: list[tuple[float, float]] | None = None
     boundary_buffer_m: int = Field(default=20, ge=0, le=200)
-    wifi_min_rssi: int = Field(default=-70, ge=-90, le=-30)
     is_active: bool = True
 
     @model_validator(mode="after")
@@ -40,13 +38,6 @@ class OfficeIn(BaseModel):
         return self
 
 
-class OfficeNetworkOut(ORMModel):
-    id: int
-    ssid: str
-    bssid: str
-    created_at: datetime
-
-
 class OfficeOut(ORMModel):
     id: int
     name: str
@@ -57,9 +48,7 @@ class OfficeOut(ORMModel):
     geofence_type: Literal["CIRCLE", "POLYGON"]
     boundary: list[tuple[float, float]] | None
     boundary_buffer_m: int
-    wifi_min_rssi: int
     is_active: bool
-    networks: list[OfficeNetworkOut] = []
 
 
 class OfficeGeofenceOut(ORMModel):
@@ -73,14 +62,6 @@ class OfficeGeofenceOut(ORMModel):
     boundary_buffer_m: int
 
 
-class OfficeNetworkIn(WifiAccessPointIn):
-    """Register one office access point by its Wi-Fi name and hardware address."""
-
-
-class OfficeWifiSettingsIn(BaseModel):
-    wifi_min_rssi: int = Field(ge=-90, le=-30)
-
-
 class CompanySettingsIO(ORMModel):
     company_name: str = Field(min_length=1, max_length=120)
     email_domain: str | None = Field(default=None, max_length=253)
@@ -88,7 +69,6 @@ class CompanySettingsIO(ORMModel):
     max_gps_accuracy_m: int = Field(ge=10, le=1000)
     weekend_days: str = Field(max_length=20)
     location_check_interval_hours: int = Field(default=2, ge=1, le=8)
-    presence_check_interval_minutes: int = Field(default=5, ge=2, le=30)
 
 
     @field_validator("timezone")
@@ -127,7 +107,6 @@ class CompanySettingsIO(ORMModel):
 
 class LocationMonitoringIn(BaseModel):
     location_check_interval_hours: int = Field(ge=1, le=8)
-    presence_check_interval_minutes: int | None = Field(default=None, ge=2, le=30)
 
 
 class HolidayIn(BaseModel):

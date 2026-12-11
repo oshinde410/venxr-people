@@ -36,8 +36,7 @@ PostgreSQL database expires after 30 days. It is not suitable for company go-liv
    ```
 
 7. Sign in, change the temporary password, set the verified office geofence and import real
-   employee data. HR or Super-admin can register each office Wi-Fi SSID/BSSID and set its
-   minimum RSSI in the app. For a new organization, register it from the sign-in page; the creator becomes
+   employee data. For a new organization, register it from the sign-in page; the creator becomes
    its first Super-admin. Set the work email domain in **Offices & settings**. New users can then
    request accounts with that domain, and company HR/Super-admins approve those requests in
    **Employees → Registration requests**. Then perform the phone tests in `MANUAL_TEST_CHECKLIST.md`.
@@ -64,13 +63,12 @@ five times. As with ordinary SMTP delivery, a process crash after a mail provide
 but before the ledger is marked sent can rarely result in a duplicate; use a provider with delivery
 idempotency if strict exactly-once mail is required.
 
-HR admins and Super-admins set the 1–8 hour scheduled and 2–30 minute presence-check intervals
-under **Holidays & audit** or **Offices & settings**. Employees must separately opt in. The PWA
-samples only while visible. The Android app uses an ongoing-notification foreground service for
-consented Wi-Fi samples while closed; it stops at check-out and can still be stopped by Android or
-the user. Browser suspension, permission denial, inaccurate GPS, and spoofed Wi-Fi observations
-mean samples cannot prove continuous presence. No periodic coordinates or raw Wi-Fi observations
-are retained.
+HR admins and Super-admins set the 1–8 hour location-check interval under **Holidays & audit** or
+**Offices & settings**. Employees must separately opt in. Samples are taken only while an office
+session is active and the authenticated PWA is open and visible. They pause when the app is hidden
+or closed, and stop after check-out. Browser suspension, permission denial, inaccurate GPS and
+spoofing mean the samples cannot prove continuous presence. No periodic coordinates are retained;
+only timestamp/result status is recorded.
 
 ## Demo-only logins
 
@@ -115,8 +113,7 @@ Before deployment, set:
 - `GOOGLE_CLIENT_ID` (optional; required only for Google sign-in)
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`,
   `SMTP_FROM_NAME`, `SMTP_STARTTLS`, `SMTP_SSL` (optional; required for mail delivery)
-- `CORS_ORIGINS=` for same-origin hosting (the Capacitor `https://localhost` origin is allowed
-  automatically for the Android app)
+- `CORS_ORIGINS=` for same-origin hosting
 
 Deploy with HTTPS. The browser geolocation API is unavailable over insecure HTTP. Paid Render
 services provide shell access, so on a paid plan you can also run the bootstrap command from the

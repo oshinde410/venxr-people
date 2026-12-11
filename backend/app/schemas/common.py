@@ -44,8 +44,7 @@ class UserOut(ORMModel):
     must_change_password: bool
     location_consent_at: datetime | None
     location_monitoring_consent_at: datetime | None
-    # True once the person agreed to the current monitoring text, including Android Wi-Fi checks.
-    presence_tracking_consent: bool = False
+    auto_attendance_consent_at: datetime | None
 
     @classmethod
     def of(cls, user) -> "UserOut":
@@ -58,10 +57,7 @@ class UserOut(ORMModel):
             has_photo=user.photo_file_id is not None, is_active=user.is_active,
             must_change_password=user.must_change_password, location_consent_at=user.location_consent_at,
             location_monitoring_consent_at=user.location_monitoring_consent_at,
-            presence_tracking_consent=(
-                user.location_monitoring_consent_at is not None
-                and (user.location_monitoring_consent_version or 0) >= 3
-            ),
+            auto_attendance_consent_at=user.auto_attendance_consent_at,
         )
 
 

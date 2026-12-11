@@ -6,6 +6,7 @@ import {
 import { useAuth } from '../auth/AuthContext'
 import { useApi, useOnline } from '../hooks/useApi'
 import Logo from './Logo'
+import AutoAttendanceMonitor from './AutoAttendanceMonitor'
 import LocationMonitor from './LocationMonitor'
 
 /** Navigation entries, filtered by role. `mobile` puts an item in the bottom tab bar. */
@@ -67,6 +68,7 @@ export default function Layout() {
   return (
     <div className="app">
       <LocationMonitor />
+      <AutoAttendanceMonitor />
       <header className="topbar">
         <Link to="/" className="brand" aria-label={`${brandName} People home`}>
           {isHome ? <Logo size={24} color="#FFFFFF" src={branding?.logo_url || undefined} tint={!branding?.logo_url} /> : <ChevronLeft size={22} aria-hidden />}

@@ -143,13 +143,3 @@
 .stat-label { font-size: 12px; color: var(--muted); }
 .divider { height: 1px; background: var(--line); margin: var(--s2) 0; border: none; }
 .offline-banner { background: var(--amber-tint); color: #5C4300; text-align: center; font-size: 13px; padding: 6px; font-weight: 600; }
-
-/* Office editor: 4-corner rectangle and office Wi-Fi networks */
-.office-corner { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.office-corner-label { font-size: 12px; font-weight: 600; color: var(--navy); white-space: nowrap; }
-.office-networks { margin-top: var(--s3); padding-top: var(--s3); border-top: 1.5px solid var(--line); }
-.office-networks h3 { display: flex; align-items: center; gap: 8px; font-size: 16px; }
-@media (max-width: 420px) {
-  .office-corner { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
-  .office-corner-label { grid-column: 1 / -1; }
-}

@@ -1,26 +1,24 @@
-"""GPS and native Wi-Fi attendance endpoints (module M1)."""
+"""GPS attendance endpoints (module M1)."""
 import csv
 import io
 from datetime import date, datetime, timedelta, timezone
 
-import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user, require_admin, require_manager_or_admin
-from app.enums import AttendanceMode, ClosedBy, RequestStatus, Role, SessionStatus
+from app.enums import AttendanceMode, CheckoutLocationStatus, ClosedBy, RequestStatus, Role, SessionStatus
 from app.models import (
-    AttendanceSession, LeaveRequest, LocationCheck, PresenceSample, RegularisationRequest,
+    AttendanceSession, LeaveRequest, LocationCheck, Office, RegularisationRequest,
     User, WfhDate, WfhRequest,
 )
 from app.schemas.attendance import (
     AttendanceLocationOut, CheckInIn, CheckOutIn, DaySummary, DecisionIn, RegularisationIn,
-    BackgroundMonitorTokenOut, BackgroundWifiSampleOut, LocationCheckIn, LocationCheckOut,
-    LocationMonitorOut, ManualAttendanceIn, PresenceCheckOut, PresenceSummaryOut, RegularisationOut,
+    AutoAttendanceSampleOut, LocationCheckIn, LocationCheckOut, LocationMonitorOut,
+    ManualAttendanceIn, RegularisationOut,
     SessionOut, TeamDayOut, TeamRow, TodayOut,
 )
 from app.schemas.common import UserBrief
@@ -32,16 +30,11 @@ from app.services.attendance import (
 )
 from app.services.calendar import approved_leave_on, has_approved_wfh
 from app.services.notify import audit, notify, notify_approvers
-from app.security import create_presence_monitor_token, decode_access_token
-from app.services.network import matching_office
-from app.services.presence import (
-    PresenceSummary, classify, has_presence_consent, summarize_each, summarize_sessions,
-)
+from app.services.geofence import evaluate_geofence
 from app.services.settings import get_company_settings
 
 router = APIRouter(prefix="/api/attendance", tags=["attendance"])
 MAX_RANGE_DAYS = 93
-_background_bearer = HTTPBearer(auto_error=False)
 
 
 def _leave_label(leave: LeaveRequest | None) -> str | None:
@@ -87,8 +80,6 @@ def _today_payload(db: Session, user: User) -> TodayOut:
                 latitude=session.check_out_lat, longitude=session.check_out_lng,
             ))
     company_settings = get_company_settings(db)
-    interval = company_settings.presence_check_interval_minutes
-    presence = summarize_sessions(db, summary["sessions"], now, interval).get(user.id)
     db.commit()
     return TodayOut(
         date=today, server_time=now, status=state,
@@ -101,15 +92,11 @@ def _today_payload(db: Session, user: User) -> TodayOut:
         location_consent_given=user.location_consent_at is not None,
         location_points=location_points,
         location_check_interval_hours=company_settings.location_check_interval_hours,
-        presence_check_interval_minutes=interval,
-        presence_tracking_enabled=has_presence_consent(user),
-        presence=PresenceSummaryOut.of(presence) if presence else None,
     )
 
 
 @router.post("/check-in", response_model=TodayOut)
-def do_check_in(body: CheckInIn, user: User = Depends(get_current_user),
-                db: Session = Depends(get_db)):
+def do_check_in(body: CheckInIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not body.location_consent:
         raise AttendanceError(status.HTTP_400_BAD_REQUEST, "CONSENT_REQUIRED",
                               "Please agree to share your location for check-in.")
@@ -118,10 +105,10 @@ def do_check_in(body: CheckInIn, user: User = Depends(get_current_user),
         audit(db, user, "attendance.location_consent", "user", user.id)
     position = Position(body.position.latitude, body.position.longitude, body.position.accuracy_m) \
         if body.position else None
-    session = check_in(db, user, position, matching_office(db, body.wifi))
+    session = check_in(db, user, position)
+    user.suppress_auto_checkin_until_exit = False
     audit(db, user, "attendance.check_in", "attendance_session", session.id,
-          {"mode": session.mode, "office_id": session.office_id, "distance_m": session.check_in_distance_m,
-           "verified_by": session.check_in_verified_by})
+          {"mode": session.mode, "office_id": session.office_id, "distance_m": session.check_in_distance_m})
     db.commit()
     return _today_payload(db, user)
 
@@ -135,10 +122,99 @@ def do_check_out(body: CheckOutIn, user: User = Depends(get_current_user), db: S
     except AttendanceError:
         db.commit()  # keep any stale-session closure even though check-out itself failed
         raise
+    if user.auto_attendance_consent_at is not None:
+        user.suppress_auto_checkin_until_exit = True
     audit(db, user, "attendance.check_out", "attendance_session", session.id,
           {"location": session.check_out_location_status})
     db.commit()
     return _today_payload(db, user)
+
+
+AUTO_CHECKOUT_GRACE = timedelta(minutes=2)
+AUTO_SAMPLE_MAX_GAP = timedelta(minutes=2)
+
+
+@router.post("/auto-attendance/sample", response_model=AutoAttendanceSampleOut)
+def auto_attendance_sample(
+    body: LocationCheckIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Apply one consented foreground GPS sample to automatic office attendance."""
+    if not user.is_active:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Inactive users cannot use automatic attendance.")
+    if user.location_consent_at is None or user.auto_attendance_consent_at is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Automatic attendance requires your location consent.")
+
+    today = clock.today_local(db)
+    close_stale_sessions(db, user.id, today)
+    active = db.scalar(
+        select(AttendanceSession)
+        .where(AttendanceSession.user_id == user.id, AttendanceSession.status == SessionStatus.ACTIVE)
+        .with_for_update()
+    )
+    if active is not None and active.mode == AttendanceMode.WFH:
+        db.commit()
+        return AutoAttendanceSampleOut(action="NONE", state="WFH")
+
+    state = "UNKNOWN"
+    position = None
+    if body.location_status == "CAPTURED" and body.position is not None:
+        position = Position(body.position.latitude, body.position.longitude, body.position.accuracy_m)
+        result = evaluate_geofence(
+            position.latitude, position.longitude, position.accuracy_m,
+            active_offices(db), get_company_settings(db).max_gps_accuracy_m,
+        )
+        if result.inside:
+            state = "INSIDE"
+        elif result.reason == "OUTSIDE_GEOFENCE":
+            state = "OUTSIDE"
+
+    now = clock.now_utc()
+    action = "NONE"
+    outside_since = None
+    if active is None:
+        if state == "OUTSIDE":
+            user.suppress_auto_checkin_until_exit = False
+        elif state == "INSIDE" and not user.suppress_auto_checkin_until_exit:
+            try:
+                session = check_in(db, user, position)
+            except AttendanceError as error:
+                if error.detail.get("code") not in {"ALREADY_CHECKED_IN", "ON_LEAVE"}:
+                    raise
+            else:
+                audit(db, user, "attendance.auto_check_in", "attendance_session", session.id,
+                      {"office_id": session.office_id, "distance_m": session.check_in_distance_m})
+                action = "CHECKED_IN"
+        db.commit()
+        return AutoAttendanceSampleOut(action=action, state=state)
+
+    if state == "OUTSIDE":
+        previous_sample_at = active.auto_geofence_last_sample_at
+        previous_outside_since = active.auto_geofence_outside_since
+        if (
+            previous_outside_since is None
+            or previous_sample_at is None
+            or now - previous_sample_at > AUTO_SAMPLE_MAX_GAP
+        ):
+            active.auto_geofence_outside_since = now
+        else:
+            active.auto_geofence_outside_since = previous_outside_since
+            if now - previous_outside_since >= AUTO_CHECKOUT_GRACE:
+                session = check_out(db, user, position, CheckoutLocationStatus.CAPTURED)
+                session.closed_by = ClosedBy.AUTO_GEOFENCE
+                session.auto_geofence_outside_since = None
+                session.auto_geofence_last_sample_at = None
+                audit(db, user, "attendance.auto_check_out", "attendance_session", session.id,
+                      {"outside_since": previous_outside_since.isoformat()})
+                action = "CHECKED_OUT"
+    else:
+        active.auto_geofence_outside_since = None
+    if action != "CHECKED_OUT":
+        active.auto_geofence_last_sample_at = now
+        outside_since = active.auto_geofence_outside_since
+    db.commit()
+    return AutoAttendanceSampleOut(action=action, state=state, outside_since=outside_since)
 
 
 @router.get("/me/today", response_model=TodayOut)
@@ -238,52 +314,13 @@ def _active_monitor_session(db: Session, user: User) -> AttendanceSession | None
     return session
 
 
-def _background_monitor_context(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_background_bearer),
-    db: Session = Depends(get_db),
-) -> tuple[User, AttendanceSession]:
-    if credentials is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated",
-                            headers={"WWW-Authenticate": "Bearer"})
-    try:
-        payload = decode_access_token(credentials.credentials)
-        if payload.get("purpose") != "office_wifi_monitor":
-            raise ValueError("Wrong token purpose")
-        user_id, token_version, tenant_id, session_id = (
-            int(payload["uid"]), int(payload["tv"]), int(payload["tid"]), int(payload["sid"]),
-        )
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Background monitor token expired")
-    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid background monitor token")
-
-    db.info["tenant_id"] = tenant_id
-    user = db.get(User, user_id)
-    if (user is None or not user.is_active or user.must_change_password
-            or user.token_version != token_version or user.tenant_id != tenant_id):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Background monitor is no longer authorized")
-    session = _active_monitor_session(db, user)
-    if session is None or session.id != session_id:
-        raise HTTPException(status.HTTP_409_CONFLICT, "The attendance session is no longer active")
-    if not has_presence_consent(user):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Office Wi-Fi monitoring consent is no longer active")
-    return user, session
-
-
-def _presence_next_at(session: AttendanceSession, interval_minutes: int) -> datetime:
-    return (session.last_presence_at or session.check_in_at) + timedelta(minutes=interval_minutes)
-
-
-def _monitor_schedule(db: Session, session: AttendanceSession | None, user: User) -> LocationMonitorOut:
+def _monitor_schedule(db: Session, session: AttendanceSession | None) -> LocationMonitorOut:
     settings = get_company_settings(db)
     interval = settings.location_check_interval_hours
-    presence_interval = settings.presence_check_interval_minutes
     now = clock.now_utc()
     if session is None:
-        return LocationMonitorOut(active=False, interval_hours=interval, server_time=now,
-                                  presence_interval_minutes=presence_interval)
+        return LocationMonitorOut(active=False, interval_hours=interval, server_time=now)
     base = session.last_location_check_at or session.check_in_at
-    presence_allowed = has_presence_consent(user)
     return LocationMonitorOut(
         active=True,
         server_time=now,
@@ -293,16 +330,12 @@ def _monitor_schedule(db: Session, session: AttendanceSession | None, user: User
         interval_hours=interval,
         last_check_at=session.last_location_check_at,
         next_check_at=base + timedelta(hours=interval),
-        presence_active=presence_allowed,
-        presence_consent_required=not presence_allowed,
-        presence_interval_minutes=presence_interval,
-        presence_next_at=_presence_next_at(session, presence_interval) if presence_allowed else None,
     )
 
 
 @router.get("/location-monitor/status", response_model=LocationMonitorOut)
 def location_monitor_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Return the active office session and the next consented location/Wi-Fi check time."""
+    """Return whether a foreground-only periodic location sample is due for this user."""
     session = _active_monitor_session(db, user)
     if session is not None and user.location_monitoring_consent_at is None:
         return LocationMonitorOut(
@@ -310,73 +343,8 @@ def location_monitor_status(user: User = Depends(get_current_user), db: Session 
             consent_required=True,
             server_time=clock.now_utc(),
             interval_hours=get_company_settings(db).location_check_interval_hours,
-            presence_consent_required=True,
         )
-    return _monitor_schedule(db, session, user)
-
-
-@router.post("/location-monitor/background-token", response_model=BackgroundMonitorTokenOut)
-def issue_background_monitor_token(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    session = _active_monitor_session(db, user)
-    if session is None or not has_presence_consent(user):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "Background Wi-Fi monitoring requires an active office check-in and current monitoring consent.",
-        )
-    token, expires_at = create_presence_monitor_token(
-        user.id, user.token_version, user.tenant_id, session.id,
-    )
-    return BackgroundMonitorTokenOut(access_token=token, expires_at=expires_at, session_id=session.id)
-
-
-def _classify_sample(db: Session, body: LocationCheckIn, settings):
-    position = body.position if body.location_status == "CAPTURED" else None
-    return classify(position, active_offices(db), settings.max_gps_accuracy_m,
-                    matching_office(db, body.wifi), wifi_observed=body.wifi is not None)
-
-
-def _record_presence(db: Session, session: AttendanceSession, user: User, now: datetime,
-                     result: str, source: str) -> None:
-    db.add(PresenceSample(session_id=session.id, user_id=user.id, sampled_at=now, result=result, source=source))
-    session.last_presence_at = now
-
-
-def _record_scheduled_check(
-    db: Session, session: AttendanceSession, user: User, now: datetime, result: str,
-) -> tuple[int, bool]:
-    previous = db.scalar(
-        select(LocationCheck)
-        .where(LocationCheck.session_id == session.id)
-        .order_by(LocationCheck.id.desc())
-        .limit(1)
-    )
-    consecutive_outside = (
-        previous.consecutive_outside + 1 if result == "OUTSIDE" and previous else
-        1 if result == "OUTSIDE" else 0
-    )
-    db.add(LocationCheck(
-        session_id=session.id,
-        user_id=user.id,
-        checked_at=now,
-        result=result,
-        consecutive_outside=consecutive_outside,
-    ))
-    session.last_location_check_at = now
-
-    hr_user_ids = list(db.scalars(
-        select(User.id).where(User.role == Role.HR_ADMIN, User.is_active.is_(True))
-    ))
-    hr_notified = result == "OUTSIDE" and consecutive_outside == 3 and bool(hr_user_ids)
-    if hr_notified:
-        for hr_user_id in hr_user_ids:
-            notify(
-                db,
-                hr_user_id,
-                "Employee outside office",
-                f"{user.full_name} was outside the office on three consecutive scheduled checks.",
-                "/attendance",
-            )
-    return consecutive_outside, hr_notified
+    return _monitor_schedule(db, session)
 
 
 @router.post("/location-monitor/check", response_model=LocationCheckOut)
@@ -405,13 +373,53 @@ def record_location_check(
     if now < due_at:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "The next location check is not due yet.")
 
-    classification = _classify_sample(db, body, settings)
-    result = classification.result
+    result = "UNKNOWN"
+    if body.location_status == "CAPTURED" and body.position is not None:
+        geofence = evaluate_geofence(
+            body.position.latitude,
+            body.position.longitude,
+            body.position.accuracy_m,
+            active_offices(db),
+            settings.max_gps_accuracy_m,
+        )
+        if geofence.inside:
+            result = "INSIDE"
+        elif geofence.reason == "OUTSIDE_GEOFENCE":
+            result = "OUTSIDE"
 
-    consecutive_outside, hr_notified = _record_scheduled_check(db, session, user, now, result)
-    if has_presence_consent(user):
-        _record_presence(db, session, user, now, result, classification.source)
+    previous = db.scalar(
+        select(LocationCheck)
+        .where(LocationCheck.session_id == session.id)
+        .order_by(LocationCheck.id.desc())
+        .limit(1)
+    )
+    consecutive_outside = (
+        previous.consecutive_outside + 1 if result == "OUTSIDE" and previous else
+        1 if result == "OUTSIDE" else 0
+    )
+    location_check = LocationCheck(
+        session_id=session.id,
+        user_id=user.id,
+        checked_at=now,
+        result=result,
+        consecutive_outside=consecutive_outside,
+    )
+    db.add(location_check)
+    session.last_location_check_at = now
 
+    hr_user_ids = list(db.scalars(
+        select(User.id).where(User.role == Role.HR_ADMIN, User.is_active.is_(True))
+    ))
+    hr_notified = result == "OUTSIDE" and consecutive_outside == 3 and bool(hr_user_ids)
+    if hr_notified:
+        for hr_user_id in hr_user_ids:
+            notify(
+                db,
+                hr_user_id,
+                "Employee outside office geofence",
+                f"{user.full_name} was outside the office geofence on three consecutive scheduled checks.",
+                "/attendance",
+            )
     db.commit()
     return LocationCheckOut(
         checked_at=now,
@@ -419,92 +427,6 @@ def record_location_check(
         result=result,
         consecutive_outside=consecutive_outside,
         hr_notified=hr_notified,
-        source=classification.source,
-    )
-
-
-@router.post("/location-monitor/presence", response_model=PresenceCheckOut)
-def record_presence_check(
-    body: LocationCheckIn,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """A frequent PWA sample used to measure time outside the office (never stores coordinates)."""
-    session = _active_monitor_session(db, user)
-    if session is None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "Presence checks require an active office check-in and current location consent.",
-        )
-    if not has_presence_consent(user):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Office presence checks require your updated consent.")
-
-    settings = get_company_settings(db)
-    interval = settings.presence_check_interval_minutes
-    now = clock.now_utc()
-    # Allow a little early: browser timers drift, and the client syncs to the server clock.
-    if now < _presence_next_at(session, interval) - timedelta(seconds=30):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "The next presence check is not due yet.")
-
-    classification = _classify_sample(db, body, settings)
-    _record_presence(db, session, user, now, classification.result, classification.source)
-    db.flush()
-    today_sessions = list(db.scalars(select(AttendanceSession).where(
-        AttendanceSession.user_id == user.id, AttendanceSession.work_date == session.work_date,
-    )))
-    summary = summarize_sessions(db, today_sessions, now, interval).get(user.id) or PresenceSummary()
-    db.commit()
-    return PresenceCheckOut(
-        sampled_at=now,
-        next_at=now + timedelta(minutes=interval),
-        result=classification.result,
-        source=classification.source,
-        presence=PresenceSummaryOut.of(summary),
-    )
-
-
-@router.post("/location-monitor/background-wifi-sample", response_model=BackgroundWifiSampleOut)
-def record_background_wifi_sample(
-    body: LocationCheckIn,
-    context: tuple[User, AttendanceSession] = Depends(_background_monitor_context),
-    db: Session = Depends(get_db),
-):
-    """Accept a scoped native sample; persist only its result, never SSID, BSSID, or RSSI."""
-    user, session = context
-    settings = get_company_settings(db)
-    now = clock.now_utc()
-    interval = settings.presence_check_interval_minutes
-    if now < _presence_next_at(session, interval) - timedelta(seconds=30):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "The next presence check is not due yet.")
-
-    classification = _classify_sample(db, body, settings)
-    _record_presence(db, session, user, now, classification.result, classification.source)
-    scheduled_due_at = (session.last_location_check_at or session.check_in_at) + timedelta(
-        hours=settings.location_check_interval_hours
-    )
-    consecutive_outside = 0
-    hr_notified = False
-    if now >= scheduled_due_at:
-        consecutive_outside, hr_notified = _record_scheduled_check(
-            db, session, user, now, classification.result,
-        )
-    else:
-        previous = db.scalar(
-            select(LocationCheck.consecutive_outside)
-            .where(LocationCheck.session_id == session.id)
-            .order_by(LocationCheck.id.desc())
-            .limit(1)
-        )
-        consecutive_outside = previous or 0
-
-    db.commit()
-    return BackgroundWifiSampleOut(
-        sampled_at=now,
-        next_at=now + timedelta(minutes=interval),
-        result=classification.result,
-        source=classification.source,
-        hr_notified=hr_notified,
-        consecutive_outside=consecutive_outside,
     )
 
 
@@ -520,17 +442,14 @@ def _validate_range(start: date | None, end: date | None, today: date, default_d
 
 def _history(db: Session, user_id: int, start: date, end: date) -> list[DaySummary]:
     now = clock.now_utc()
-    interval = get_company_settings(db).presence_check_interval_minutes
-    sessions = list(db.scalars(select(AttendanceSession).where(
+    sessions = db.scalars(select(AttendanceSession).where(
         AttendanceSession.user_id == user_id, AttendanceSession.work_date.between(start, end)
-    ).order_by(AttendanceSession.work_date.desc(), AttendanceSession.check_in_at)))
-    per_session = summarize_each(db, sessions, now, interval)
+    ).order_by(AttendanceSession.work_date.desc(), AttendanceSession.check_in_at))
     by_day: dict[date, list[AttendanceSession]] = {}
     for s in sessions:
         by_day.setdefault(s.work_date, []).append(s)
     result = []
     for day, items in by_day.items():
-        tracked = [per_session[s.id] for s in items if s.id in per_session and per_session[s.id].tracked]
         outs = [s.check_out_at for s in items if s.check_out_at]
         result.append(DaySummary(
             date=day, minutes=sum(session_minutes(s, now) for s in items),
@@ -538,7 +457,6 @@ def _history(db: Session, user_id: int, start: date, end: date) -> list[DaySumma
             modes=sorted({s.mode for s in items}),
             has_missed_checkout=any(s.status == SessionStatus.MISSED_CHECKOUT for s in items),
             sessions=[SessionOut.of(s, session_minutes(s, now)) for s in items],
-            outside_minutes=sum(p.outside_minutes for p in tracked) if tracked else None,
         ))
     return result
 
@@ -584,7 +502,6 @@ def team_day(day: date | None = Query(default=None, alias="date"), department_id
     sessions: dict[int, list[AttendanceSession]] = {}
     leaves: dict[int, LeaveRequest] = {}
     wfh_ids: set[int] = set()
-    presence: dict[int, PresenceSummary] = {}
     if ids:
         for s in db.scalars(select(AttendanceSession).where(
                 AttendanceSession.user_id.in_(ids), AttendanceSession.work_date == day)
@@ -598,10 +515,6 @@ def team_day(day: date | None = Query(default=None, alias="date"), department_id
         wfh_ids = set(db.scalars(select(WfhDate.user_id).join(WfhRequest, WfhRequest.id == WfhDate.request_id)
                                  .where(WfhDate.user_id.in_(ids), WfhDate.date == day,
                                         WfhRequest.status == RequestStatus.APPROVED)))
-        presence = summarize_sessions(
-            db, [s for items in sessions.values() for s in items], now,
-            get_company_settings(db).presence_check_interval_minutes,
-        )
 
     rows, counts = [], {}
     for u in users:
@@ -629,8 +542,6 @@ def team_day(day: date | None = Query(default=None, alias="date"), department_id
             first_in=items[0].check_in_at if items else None, last_out=max(outs) if outs and not active else None,
             minutes=sum(session_minutes(s, now) for s in items),
             leave=_leave_label(leave), wfh_approved=u.id in wfh_ids,
-            outside_minutes=presence[u.id].outside_minutes if u.id in presence and presence[u.id].tracked else None,
-            currently_outside=bool(active and u.id in presence and presence[u.id].currently_outside),
         ))
     return TeamDayOut(date=day, server_time=now, counts=counts, rows=rows)
 
@@ -646,26 +557,20 @@ def export_csv(start: date | None = None, end: date | None = None, department_id
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(["date", "employee", "email", "department", "manager", "mode", "office",
-                     "check_in", "check_out", "minutes", "hours_minutes", "status", "closed_by",
-                     "verified_by", "outside_minutes"])
-    interval = get_company_settings(db).presence_check_interval_minutes
+                     "check_in", "check_out", "minutes", "hours_minutes", "status", "closed_by"])
     if users:
-        rows = list(db.scalars(select(AttendanceSession).where(
+        rows = db.scalars(select(AttendanceSession).where(
             AttendanceSession.user_id.in_(list(users)), AttendanceSession.work_date.between(start, end))
-            .order_by(AttendanceSession.work_date, AttendanceSession.user_id, AttendanceSession.check_in_at)))
-        per_session = summarize_each(db, rows, now, interval)
+            .order_by(AttendanceSession.work_date, AttendanceSession.user_id, AttendanceSession.check_in_at))
         for s in rows:
             u = users[s.user_id]
             minutes = session_minutes(s, now)
-            presence = per_session.get(s.id)
             writer.writerow([
                 s.work_date.isoformat(), u.full_name, u.email, u.department.name if u.department else "",
                 u.manager.full_name if u.manager else "", s.mode, s.office.name if s.office else "",
                 s.check_in_at.astimezone(tz).strftime("%Y-%m-%d %H:%M"),
                 s.check_out_at.astimezone(tz).strftime("%Y-%m-%d %H:%M") if s.check_out_at else "",
                 minutes, f"{minutes // 60:02d}:{minutes % 60:02d}", s.status, s.closed_by or "",
-                s.check_in_verified_by or "",
-                presence.outside_minutes if presence and presence.tracked else "",
             ])
     filename = f"attendance_{start.isoformat()}_{end.isoformat()}.csv"
     return Response(buffer.getvalue(), media_type="text/csv",

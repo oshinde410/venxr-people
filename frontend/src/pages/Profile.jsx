@@ -3,11 +3,10 @@ import { Link, useParams } from 'react-router-dom'
 import { Camera, ChevronRight, Mail, Phone } from 'lucide-react'
 import { api, errorMessage } from '../api/client'
 import { useAuth, ROLE_LABELS } from '../auth/AuthContext'
-import { isNativeAndroid, OfficeWifi } from '../native/officeWifi'
 import Avatar, { clearAvatarCache } from '../components/Avatar'
 import { BadgeIcon } from '../components/icons.jsx'
 import { useApi } from '../hooks/useApi'
-import { Alert, Button, Card, Chip, Empty, Field, Loadable } from '../components/ui'
+import { Alert, Button, Card, Chip, Empty, Field, Loadable, Modal } from '../components/ui'
 import { useToast } from '../components/Toast'
 import { formatDate } from '../utils/format'
 
@@ -16,6 +15,7 @@ function MyPrivacy() {
   const toast = useToast()
   const [phone, setPhone] = useState(user.phone || '')
   const [birthDate, setBirthDate] = useState(user.birth_date || '')
+  const [autoAttendanceOpen, setAutoAttendanceOpen] = useState(false)
   const fileRef = useRef(null)
 
   const saveProfile = async () => {
@@ -31,11 +31,18 @@ function MyPrivacy() {
         ? await api.post('/auth/location-monitoring-consent')
         : await api.delete('/auth/location-monitoring-consent')
       setUser(data)
-    } catch (e) { toast(errorMessage(e), 'error'); return }
-    if (!enabled && isNativeAndroid()) {
-      try { await OfficeWifi.stopMonitoring() } catch (e) { console.warn('Could not stop native Wi-Fi monitoring.', e) }
-    }
-    toast(enabled ? 'Office location checks enabled' : 'Office location checks withdrawn')
+      toast(enabled ? 'Scheduled location checks enabled' : 'Scheduled location checks withdrawn')
+    } catch (e) { toast(errorMessage(e), 'error') }
+  }
+  const setAutoAttendanceConsent = async (enabled) => {
+    try {
+      const { data } = enabled
+        ? await api.post('/auth/auto-attendance-consent')
+        : await api.delete('/auth/auto-attendance-consent')
+      setUser(data)
+      setAutoAttendanceOpen(false)
+      toast(enabled ? 'Automatic office attendance enabled' : 'Automatic office attendance disabled')
+    } catch (e) { toast(errorMessage(e), 'error') }
   }
   const uploadPhoto = async (file) => {
     const fd = new FormData()
@@ -49,15 +56,8 @@ function MyPrivacy() {
     } catch (e) { toast(errorMessage(e), 'error') }
   }
   const withdraw = async () => {
-    if (!window.confirm('Withdraw attendance location consent? This also stops scheduled office checks. You will not be able to check in at the office until you agree again.')) return
-    try {
-      const { data } = await api.delete('/auth/location-consent')
-      setUser(data)
-    } catch (e) { toast(errorMessage(e), 'error'); return }
-    if (isNativeAndroid()) {
-      try { await OfficeWifi.stopMonitoring() } catch (e) { console.warn('Could not stop native Wi-Fi monitoring.', e) }
-    }
-    toast('Consent withdrawn')
+    if (!window.confirm('Withdraw attendance location consent? This also stops automatic attendance and scheduled office checks. You will not be able to check in at the office until you agree again.')) return
+    try { const { data } = await api.delete('/auth/location-consent'); setUser(data); toast('Consent withdrawn') } catch (e) { toast(errorMessage(e), 'error') }
   }
 
   return (
@@ -83,24 +83,41 @@ function MyPrivacy() {
           {user.location_consent_at && <Button size="sm" variant="ghost" onClick={withdraw}>Withdraw</Button>}
         </div>
         <div className="row-between wrap">
-          <span className="small">Office location checks: {!user.location_monitoring_consent_at ? 'off'
-            : user.presence_tracking_consent ? 'enabled' : 'scheduled checks only (update needed for time-outside tracking)'}</span>
+          <span className="small">Scheduled office checks: {user.location_monitoring_consent_at ? 'enabled' : 'off'}</span>
           {user.location_consent_at && (
-            <div className="row">
-              {user.location_monitoring_consent_at && !user.presence_tracking_consent && (
-                <Button size="sm" variant="secondary" onClick={() => setMonitoringConsent(true)}>Agree to update</Button>
-              )}
-              <Button size="sm" variant="ghost" onClick={() => setMonitoringConsent(!user.location_monitoring_consent_at)}>
-                {user.location_monitoring_consent_at ? 'Withdraw' : 'Enable office checks'}
-              </Button>
-            </div>
+            <Button size="sm" variant="ghost" onClick={() => setMonitoringConsent(!user.location_monitoring_consent_at)}>
+              {user.location_monitoring_consent_at ? 'Withdraw scheduled checks' : 'Enable scheduled checks'}
+            </Button>
           )}
         </div>
-        <p className="tiny muted">
-          During active office attendance, the Android app checks office Wi-Fi in the background with an ongoing
-          notification. The browser PWA checks while visible. Only inside/outside/unknown results are stored; checks
-          stop at check-out or when consent is withdrawn.
-        </p>
+        <p className="tiny muted">Scheduled checks happen only during active office attendance while the app is open and visible. They pause when hidden or closed and stop at check-out.</p>
+        <div className="row-between wrap">
+          <span className="small">Automatic office attendance: {user.auto_attendance_consent_at ? 'enabled' : 'off'}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => user.auto_attendance_consent_at
+              ? setAutoAttendanceConsent(false)
+              : setAutoAttendanceOpen(true)}
+          >
+            {user.auto_attendance_consent_at ? 'Disable automatic attendance' : 'Enable automatic attendance'}
+          </Button>
+        </div>
+        <p className="tiny muted">When enabled, GPS is sampled about once a minute while the app is open and visible. Check-in is automatic inside an office boundary; check-out follows two continuous minutes outside.</p>
+        <Modal open={autoAttendanceOpen} onClose={() => setAutoAttendanceOpen(false)} title="Enable automatic attendance?">
+          <div className="stack">
+            <p>Venxr People will sample your location about once a minute while you are signed in and the app is open and visible.</p>
+            <ul className="small" style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
+              <li>You will be checked in automatically when a sufficiently accurate GPS fix is inside a configured office boundary.</li>
+              <li>You will be checked out after two continuous minutes outside the boundary. Missing or imprecise GPS samples do not count as outside.</li>
+              <li>Monitoring pauses when the app is hidden, closed, offline, or location permission is unavailable. This PWA does not run GPS monitoring in the background.</li>
+              <li>Only the check-in and check-out locations are stored with attendance. Intermediate GPS samples are not stored.</li>
+              <li>You can disable automatic attendance or withdraw location consent at any time.</li>
+            </ul>
+            <Button size="lg" block onClick={() => setAutoAttendanceConsent(true)}>I agree — enable automatic attendance</Button>
+            <Button variant="ghost" onClick={() => setAutoAttendanceOpen(false)}>Cancel</Button>
+          </div>
+        </Modal>
       </div>
     </Card>
   )

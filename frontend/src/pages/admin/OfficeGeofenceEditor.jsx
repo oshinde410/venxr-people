@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 import { MapPin } from 'lucide-react'
 import { api, errorMessage } from '../../api/client'
-import { useGeolocation, explainGeoError } from '../../hooks/useGeolocation'
 import { useToast } from '../../components/Toast'
 import { Alert, Button, Field, Modal } from '../../components/ui'
-import MapPreview from '../../components/MapPreview'
+import OfficeBoundaryMap from './OfficeBoundaryMap'
 
 const EMPTY_BOUNDARY = Array.from({ length: 4 }, () => ['', ''])
 
@@ -24,45 +23,18 @@ function officeForm(office) {
 
 export default function OfficeGeofenceEditor({ open, office, onClose, onChanged }) {
   const toast = useToast()
-  const location = useGeolocation()
   const [form, setForm] = useState(() => officeForm(office))
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [drawing, setDrawing] = useState(false)
 
   useEffect(() => {
     if (open) {
       setForm(officeForm(office))
       setError(null)
+      setDrawing(false)
     }
   }, [open, office])
-
-  const updateCorner = (index, coordinateIndex, value) => {
-    setForm((current) => ({
-      ...current,
-      boundary: current.boundary.map((corner, cornerIndex) => (
-        cornerIndex === index
-          ? corner.map((coordinate, itemIndex) => itemIndex === coordinateIndex ? value : coordinate)
-          : corner
-      )),
-    }))
-  }
-
-  const setCurrentLocation = async (index) => {
-    setError(null)
-    try {
-      const position = await location.locate()
-      setForm((current) => ({
-        ...current,
-        boundary: current.boundary.map((corner, cornerIndex) => (
-          cornerIndex === index
-            ? [String(position.latitude), String(position.longitude)]
-            : corner
-        )),
-      }))
-    } catch (geoError) {
-      setError(explainGeoError(geoError.code))
-    }
-  }
 
   const save = async (event) => {
     event.preventDefault()
@@ -92,13 +64,16 @@ export default function OfficeGeofenceEditor({ open, office, onClose, onChanged 
   }
 
   const hasAllCorners = form.boundary.every(([latitude, longitude]) => latitude !== '' && longitude !== '')
+  const boundary = hasAllCorners
+    ? form.boundary.map(([latitude, longitude]) => [Number(latitude), Number(longitude)])
+    : undefined
 
   return (
     <Modal open={open} onClose={onClose} title={office ? 'Edit office boundary' : 'Add office boundary'}>
       <form className="stack" onSubmit={save}>
         {error && <Alert tone="danger">{error}</Alert>}
         {office && office.geofence_type !== 'POLYGON' && (
-          <Alert tone="info">This office currently uses a circular boundary. Enter all four corners to replace it with a rectangle.</Alert>
+          <Alert tone="info">This office currently uses a circular boundary. Draw a rectangle on the map to replace it.</Alert>
         )}
         <Field label="Office name" htmlFor="office-name">
           <input id="office-name" className="input" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} minLength={2} maxLength={120} required />
@@ -107,26 +82,36 @@ export default function OfficeGeofenceEditor({ open, office, onClose, onChanged 
           <input id="office-address" className="input" value={form.address} onChange={(event) => setForm((current) => ({ ...current, address: event.target.value }))} maxLength={255} />
         </Field>
         <div className="stack-sm">
-          <strong>Four boundary corners</strong>
-          <p className="tiny muted">Enter corners clockwise: top-left, top-right, bottom-right, then bottom-left.</p>
-          {form.boundary.map(([latitude, longitude], index) => (
-            <div className="card card-tint stack-sm" key={index}>
-              <strong>Corner {index + 1}</strong>
-              <div className="grid-two">
-                <Field label={`Corner ${index + 1} latitude`} htmlFor={`corner-${index}-latitude`}>
-                  <input id={`corner-${index}-latitude`} className="input" type="number" step="any" min="-90" max="90" value={latitude}
-                    onChange={(event) => updateCorner(index, 0, event.target.value)} required />
-                </Field>
-                <Field label={`Corner ${index + 1} longitude`} htmlFor={`corner-${index}-longitude`}>
-                  <input id={`corner-${index}-longitude`} className="input" type="number" step="any" min="-180" max="180" value={longitude}
-                    onChange={(event) => updateCorner(index, 1, event.target.value)} required />
-                </Field>
-              </div>
-              <Button size="sm" variant="secondary" onClick={() => setCurrentLocation(index)} loading={location.status === 'locating'}>
-                <MapPin size={15} /> Use this device’s location
-              </Button>
-            </div>
-          ))}
+          <strong>Draw the office boundary</strong>
+          <p className="tiny muted">
+            Select “Draw rectangle”, then drag across the map. The four coordinates are set automatically;
+            drag any numbered corner marker to fine-tune the boundary.
+          </p>
+          <div className="map-preview-frame">
+            <OfficeBoundaryMap
+              key={`${office?.id || 'new'}-${open}`}
+              boundary={boundary}
+              drawing={drawing}
+              onBoundaryChange={(corners) => {
+                setForm((current) => ({
+                  ...current,
+                  boundary: corners.map(([latitude, longitude]) => [String(latitude), String(longitude)]),
+                }))
+                setDrawing(false)
+              }}
+              onDrawingChange={setDrawing}
+              initialCenter={office ? [office.latitude, office.longitude] : undefined}
+              height={300}
+            />
+          </div>
+          <Button type="button" size="sm" variant="secondary" onClick={() => setDrawing((current) => !current)}>
+            <MapPin size={15} /> {drawing ? 'Cancel drawing' : hasAllCorners ? 'Redraw rectangle' : 'Draw rectangle'}
+          </Button>
+          {hasAllCorners && (
+            <p className="tiny muted" aria-live="polite">
+              Four boundary coordinates are set. Move a corner marker or redraw to update them.
+            </p>
+          )}
         </div>
         <Field label="GPS tolerance buffer (metres)" htmlFor="geofence-buffer" hint="A small tolerance helps account for indoor GPS drift.">
           <input id="geofence-buffer" className="input" type="number" min="0" max="200" step="1" value={form.boundary_buffer_m}
@@ -136,7 +121,6 @@ export default function OfficeGeofenceEditor({ open, office, onClose, onChanged 
           <input type="checkbox" checked={form.is_active} onChange={(event) => setForm((current) => ({ ...current, is_active: event.target.checked }))} />
           <span>Active office</span>
         </label>
-        <MapPreview boundary={hasAllCorners ? form.boundary : undefined} height={220} />
         <div className="row wrap">
           <Button type="submit" loading={busy} disabled={busy || !hasAllCorners}>
             {office ? 'Save boundary' : 'Add office'}

@@ -5,16 +5,14 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
 from app.deps import get_current_user, require_admin, require_super_admin
-from app.models import AuditLog, CompanySettings, Holiday, Office, OfficeNetwork, Organization, StoredFile, User
+from app.models import AuditLog, CompanySettings, Holiday, Office, Organization, StoredFile, User
 from app.schemas.admin import (
-    CompanySettingsIO, HolidayIn, HolidayOut, LocationMonitoringIn, OfficeGeofenceOut,
-    OfficeIn, OfficeNetworkIn, OfficeNetworkOut, OfficeOut, OfficeWifiSettingsIn,
+    CompanySettingsIO, HolidayIn, HolidayOut, LocationMonitoringIn, OfficeGeofenceOut, OfficeIn, OfficeOut,
 )
 from app.schemas.common import Message
 from app.services.files import IMAGE_TYPES, file_response, save_upload
@@ -187,7 +185,7 @@ def update_office(office_id: int, body: OfficeIn, actor: User = Depends(require_
     office = db.get(Office, office_id)
     if office is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Office not found")
-    before = OfficeOut.model_validate(office).model_dump(mode="json", exclude={"networks"})
+    before = OfficeOut.model_validate(office).model_dump(mode="json")
     after = body.model_dump(mode="json")
     for field, value in after.items():
         setattr(office, field, value)
@@ -195,63 +193,6 @@ def update_office(office_id: int, body: OfficeIn, actor: User = Depends(require_
     audit(db, actor, "office.updated", "office", office.id, {"before": before, "after": after})
     db.commit()
     return office
-
-
-# ---------- Authorized office Wi-Fi access points ----------
-
-@router.put("/offices/{office_id}/wifi-settings", response_model=OfficeWifiSettingsIn)
-def update_office_wifi_settings(
-    office_id: int,
-    body: OfficeWifiSettingsIn,
-    actor: User = Depends(require_admin),
-    db: Session = Depends(get_db),
-):
-    office = db.get(Office, office_id)
-    if office is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Office not found")
-    office.wifi_min_rssi = body.wifi_min_rssi
-    audit(db, actor, "office.wifi_threshold_updated", "office", office.id,
-          {"wifi_min_rssi": body.wifi_min_rssi})
-    db.commit()
-    return OfficeWifiSettingsIn(wifi_min_rssi=office.wifi_min_rssi)
-
-
-@router.post("/offices/{office_id}/networks", response_model=OfficeNetworkOut, status_code=201)
-def add_office_network(office_id: int, body: OfficeNetworkIn,
-                       actor: User = Depends(require_admin), db: Session = Depends(get_db)):
-    office = db.get(Office, office_id)
-    if office is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Office not found")
-    existing = db.scalar(select(OfficeNetwork).where(OfficeNetwork.bssid == body.bssid))
-    if existing is not None:
-        owner = "this office" if existing.office_id == office.id else existing.office.name
-        raise HTTPException(status.HTTP_409_CONFLICT, f"That access point is already registered for {owner}.")
-    network = OfficeNetwork(
-        office_id=office.id, ssid=body.ssid, bssid=body.bssid, created_by_id=actor.id,
-    )
-    db.add(network)
-    try:
-        db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "That BSSID is already registered for an office.")
-    audit(db, actor, "office.network_added", "office", office.id,
-          {"network_id": network.id})
-    db.commit()
-    return network
-
-
-@router.delete("/offices/{office_id}/networks/{network_id}", response_model=Message)
-def remove_office_network(office_id: int, network_id: int, actor: User = Depends(require_admin),
-                          db: Session = Depends(get_db)):
-    network = db.get(OfficeNetwork, network_id)
-    if network is None or network.office_id != office_id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Network not found")
-    audit(db, actor, "office.network_removed", "office", office_id,
-          {"network_id": network.id})
-    db.delete(network)
-    db.commit()
-    return Message(message="Network removed")
 
 
 # ---------- Company settings ----------
@@ -267,7 +208,6 @@ def read_settings(_: User = Depends(get_current_user), db: Session = Depends(get
         max_gps_accuracy_m=settings.max_gps_accuracy_m,
         weekend_days=settings.weekend_days,
         location_check_interval_hours=settings.location_check_interval_hours,
-        presence_check_interval_minutes=settings.presence_check_interval_minutes,
     )
 
 
@@ -289,9 +229,7 @@ def update_settings(body: CompanySettingsIO, actor: User = Depends(require_super
         ))
         if conflicting:
             raise HTTPException(status.HTTP_409_CONFLICT, "That email domain belongs to another organization")
-    for field, value in body.model_dump(exclude={
-        "email_domain", "location_check_interval_hours", "presence_check_interval_minutes",
-    }).items():
+    for field, value in body.model_dump(exclude={"email_domain", "location_check_interval_hours"}).items():
         setattr(settings, field, value)
     organization.name = body.company_name
     organization.email_domain = body.email_domain
@@ -308,12 +246,9 @@ def update_location_monitoring(
 ):
     settings = get_company_settings(db)
     settings.location_check_interval_hours = body.location_check_interval_hours
-    if body.presence_check_interval_minutes is not None:
-        settings.presence_check_interval_minutes = body.presence_check_interval_minutes
     audit(
         db, actor, "settings.location_monitoring_updated", "company_settings", settings.id,
-        {"location_check_interval_hours": body.location_check_interval_hours,
-         "presence_check_interval_minutes": settings.presence_check_interval_minutes},
+        {"location_check_interval_hours": body.location_check_interval_hours},
     )
     db.commit()
     organization = db.get(Organization, settings.tenant_id)
@@ -324,7 +259,6 @@ def update_location_monitoring(
         max_gps_accuracy_m=settings.max_gps_accuracy_m,
         weekend_days=settings.weekend_days,
         location_check_interval_hours=settings.location_check_interval_hours,
-        presence_check_interval_minutes=settings.presence_check_interval_minutes,
     )
 
 

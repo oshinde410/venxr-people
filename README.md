@@ -61,9 +61,9 @@ fixed to `venxr.tech`. Other organization domains are managed in the app. Set `G
 enable Google sign-in. Configure the `SMTP_*`
 variables in `backend/.env.example` with a verified sender to deliver employee credentials and
 birthday/work-anniversary reminders. Same-origin deployment should leave `CORS_ORIGINS` empty.
-PostgreSQL is recommended for production. GPS geofencing remains available in the PWA. The Android
-app can additionally verify HR-managed office Wi-Fi access points and run consented checks in a
-foreground service; see the [Android installation guide](docs/MOBILE_INSTALL.md).
+PostgreSQL is recommended for production. Employees can opt in to automatic geofence attendance.
+GPS is sampled only while the app is open and visible; automatic check-out occurs after two
+continuous minutes outside an office boundary. The app cannot monitor location while closed.
 
 More detail:
 

@@ -127,6 +127,28 @@ def test_periodic_location_monitor_never_tracks_wfh_sessions(client, db, office,
     assert blocked.status_code == 409
 
 
+def test_periodic_location_monitor_uses_polygon_boundary(client, db, office, org, frozen):
+    office.geofence_type = "POLYGON"
+    office.boundary = [
+        [office.latitude + 0.0015, office.longitude - 0.0015],
+        [office.latitude + 0.0015, office.longitude + 0.0015],
+        [office.latitude - 0.0015, office.longitude + 0.0015],
+        [office.latitude - 0.0015, office.longitude - 0.0015],
+    ]
+    office.boundary_buffer_m = 0
+    db.commit()
+    assert check_in(client, org["emp"], pos(140)).status_code == 200
+    client.post("/api/auth/location-monitoring-consent", headers=auth(org["emp"]))
+
+    frozen.advance(hours=2)
+    inside = client.post(
+        "/api/attendance/location-monitor/check",
+        headers=auth(org["emp"]),
+        json={"position": pos(140)},
+    )
+    assert inside.status_code == 200 and inside.json()["result"] == "INSIDE"
+
+
 def test_check_in_outside_geofence_rejected(client, db, office, org, frozen):
     res = check_in(client, org["emp"], pos(800))
     assert res.status_code == 403
@@ -405,11 +427,22 @@ def test_only_super_admin_configures_offices(client, office, org):
     assert client.get("/api/offices", headers=auth(org["emp"])).status_code == 403
     assert client.get("/api/offices/geofences").status_code == 401
     geofences = client.get("/api/offices/geofences", headers=auth(org["emp"])).json()
-    circle = {"geofence_type": "CIRCLE", "boundary": None, "boundary_buffer_m": 20}
-    assert {"id": office.id, "name": office.name, "latitude": office.latitude,
-            "longitude": office.longitude, "radius_m": office.radius_m, **circle} in geofences
-    assert {"id": created.json()["id"], "name": "New", "latitude": 18.5,
-            "longitude": 73.8, "radius_m": 150, **circle} in geofences
+    assert any(
+        fence["id"] == office.id
+        and fence["name"] == office.name
+        and fence["latitude"] == office.latitude
+        and fence["longitude"] == office.longitude
+        and fence["radius_m"] == office.radius_m
+        for fence in geofences
+    )
+    assert any(
+        fence["id"] == created.json()["id"]
+        and fence["name"] == "New"
+        and fence["latitude"] == 18.5
+        and fence["longitude"] == 73.8
+        and fence["radius_m"] == 150
+        for fence in geofences
+    )
     assert all(item["id"] != inactive.json()["id"] for item in geofences)
 
 

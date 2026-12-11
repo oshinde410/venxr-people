@@ -40,9 +40,7 @@ class AttendanceSession(TenantScoped, Base):
     check_in_lat: Mapped[float | None] = mapped_column(Float)
     check_in_lng: Mapped[float | None] = mapped_column(Float)
     check_in_accuracy_m: Mapped[float | None] = mapped_column(Float)
-    check_in_distance_m: Mapped[float | None] = mapped_column(Float)  # distance to office centre / edge
-    # How office presence was confirmed at check-in: GPS or authorized office Wi-Fi.
-    check_in_verified_by: Mapped[str | None] = mapped_column(String(10))
+    check_in_distance_m: Mapped[float | None] = mapped_column(Float)  # distance to office centre
 
     check_out_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     check_out_lat: Mapped[float | None] = mapped_column(Float)
@@ -51,7 +49,8 @@ class AttendanceSession(TenantScoped, Base):
     check_out_location_status: Mapped[CheckoutLocationStatus | None] = mapped_column(enum_col(CheckoutLocationStatus))
     closed_by: Mapped[ClosedBy | None] = mapped_column(enum_col(ClosedBy))
     last_location_check_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-    last_presence_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    auto_geofence_outside_since: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    auto_geofence_last_sample_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
@@ -74,27 +73,6 @@ class LocationCheck(TenantScoped, Base):
     checked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     result: Mapped[str] = mapped_column(String(12))
     consecutive_outside: Mapped[int] = mapped_column(Integer, default=0)
-
-
-class PresenceSample(TenantScoped, Base):
-    """One in-app presence sample during an office session, used to measure time outside.
-
-    Like LocationCheck, it stores only the result and how it was decided, never coordinates.
-    """
-
-    __tablename__ = "presence_samples"
-    __table_args__ = (
-        CheckConstraint("result IN ('INSIDE', 'OUTSIDE', 'UNKNOWN')", name="ck_presence_samples_result"),
-        CheckConstraint("source IN ('GPS', 'WIFI', 'NONE')", name="ck_presence_samples_source"),
-        Index("ix_presence_samples_session_time", "session_id", "sampled_at"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    session_id: Mapped[int] = mapped_column(ForeignKey("attendance_sessions.id", ondelete="CASCADE"))
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    sampled_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-    result: Mapped[str] = mapped_column(String(12))
-    source: Mapped[str] = mapped_column(String(10))
 
 
 class RegularisationRequest(TenantScoped, Base):

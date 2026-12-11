@@ -6,7 +6,6 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.enums import AttendanceMode, CheckoutLocationStatus, ClosedBy, SessionStatus
 from app.schemas.common import UserBrief
-from app.schemas.network import WifiEvidenceIn
 
 
 class PositionIn(BaseModel):
@@ -24,7 +23,6 @@ class PositionIn(BaseModel):
 
 class CheckInIn(BaseModel):
     position: PositionIn | None = None
-    wifi: WifiEvidenceIn | None = None
     location_consent: bool = Field(description="User explicitly agreed to share location for this punch")
 
 
@@ -48,44 +46,13 @@ class SessionOut(BaseModel):
     distance_m: float | None
     checkout_location: CheckoutLocationStatus | None
     minutes: int
-    verified_by: Literal["GPS", "WIFI"] | None = None
 
     @classmethod
     def of(cls, s, minutes: int) -> "SessionOut":
         return cls(id=s.id, work_date=s.work_date, mode=s.mode, status=s.status,
                    office_name=s.office.name if s.office else None, check_in_at=s.check_in_at,
                    check_out_at=s.check_out_at, closed_by=s.closed_by, distance_m=s.check_in_distance_m,
-                   checkout_location=s.check_out_location_status, minutes=minutes,
-                   verified_by=s.check_in_verified_by)
-
-
-class PresencePeriodOut(BaseModel):
-    start: datetime
-    end: datetime
-    minutes: int
-    ongoing: bool
-
-
-class PresenceSummaryOut(BaseModel):
-    """Time outside the office during today's office sessions, measured while the app was open."""
-
-    tracked: bool
-    outside_minutes: int
-    untracked_minutes: int          # app closed/hidden or location unavailable: not guessed
-    currently_outside: bool
-    last_sample_at: datetime | None
-    last_result: Literal["INSIDE", "OUTSIDE", "UNKNOWN"] | None
-    periods: list[PresencePeriodOut]
-
-    @classmethod
-    def of(cls, summary) -> "PresenceSummaryOut":
-        return cls(
-            tracked=summary.tracked, outside_minutes=summary.outside_minutes,
-            untracked_minutes=summary.untracked_minutes, currently_outside=summary.currently_outside,
-            last_sample_at=summary.last_sample_at, last_result=summary.last_result,
-            periods=[PresencePeriodOut(start=p.start, end=p.end, minutes=p.minutes, ongoing=p.ongoing)
-                     for p in summary.periods],
-        )
+                   checkout_location=s.check_out_location_status, minutes=minutes)
 
 
 class AttendanceLocationOut(BaseModel):
@@ -109,9 +76,6 @@ class TodayOut(BaseModel):
     location_consent_given: bool
     location_points: list[AttendanceLocationOut]
     location_check_interval_hours: int
-    presence_check_interval_minutes: int = 5
-    presence_tracking_enabled: bool = False   # the user agreed to the current monitoring consent
-    presence: PresenceSummaryOut | None = None
 
 
 class LocationMonitorOut(BaseModel):
@@ -124,15 +88,10 @@ class LocationMonitorOut(BaseModel):
     interval_hours: int
     last_check_at: datetime | None = None
     next_check_at: datetime | None = None
-    presence_active: bool = False
-    presence_consent_required: bool = False
-    presence_interval_minutes: int = 5
-    presence_next_at: datetime | None = None
 
 
 class LocationCheckIn(BaseModel):
     position: PositionIn | None = None
-    wifi: WifiEvidenceIn | None = None
     location_status: Literal["CAPTURED", "DENIED", "UNAVAILABLE"] = "CAPTURED"
 
     @model_validator(mode="after")
@@ -150,30 +109,12 @@ class LocationCheckOut(BaseModel):
     result: Literal["INSIDE", "OUTSIDE", "UNKNOWN"]
     consecutive_outside: int
     hr_notified: bool
-    source: Literal["GPS", "WIFI", "NONE"] = "NONE"
 
 
-class PresenceCheckOut(BaseModel):
-    sampled_at: datetime
-    next_at: datetime
-    result: Literal["INSIDE", "OUTSIDE", "UNKNOWN"]
-    source: Literal["GPS", "WIFI", "NONE"]
-    presence: PresenceSummaryOut
-
-
-class BackgroundMonitorTokenOut(BaseModel):
-    access_token: str
-    expires_at: datetime
-    session_id: int
-
-
-class BackgroundWifiSampleOut(BaseModel):
-    sampled_at: datetime
-    next_at: datetime
-    result: Literal["INSIDE", "OUTSIDE", "UNKNOWN"]
-    source: Literal["GPS", "WIFI", "NONE"]
-    hr_notified: bool = False
-    consecutive_outside: int = 0
+class AutoAttendanceSampleOut(BaseModel):
+    action: Literal["CHECKED_IN", "CHECKED_OUT", "NONE"]
+    state: Literal["INSIDE", "OUTSIDE", "UNKNOWN", "WFH"]
+    outside_since: datetime | None = None
 
 
 class DaySummary(BaseModel):
@@ -184,7 +125,6 @@ class DaySummary(BaseModel):
     modes: list[AttendanceMode]
     has_missed_checkout: bool
     sessions: list[SessionOut]
-    outside_minutes: int | None = None      # None when no office presence was tracked that day
 
 
 class TeamRow(BaseModel):
@@ -197,8 +137,6 @@ class TeamRow(BaseModel):
     minutes: int
     leave: str | None
     wfh_approved: bool
-    outside_minutes: int | None = None
-    currently_outside: bool = False
 
 
 class TeamDayOut(BaseModel):

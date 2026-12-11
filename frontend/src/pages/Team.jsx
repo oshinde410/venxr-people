@@ -6,7 +6,7 @@ import Avatar from '../components/Avatar'
 import { useApi } from '../hooks/useApi'
 import { Button, Card, Chip, Empty, Field, Loadable, Modal, PageHead, Tabs } from '../components/ui'
 import { useToast } from '../components/Toast'
-import { formatDate, formatDateLong, formatMinutes, formatTime, formatWorkDuration, humanMinutes, parseLocalDate, todayISO, toISODate } from '../utils/format'
+import { formatDate, formatDateLong, formatMinutes, formatTime, formatWorkDuration, parseLocalDate, todayISO, toISODate } from '../utils/format'
 
 const STATUS = {
   IN_OFFICE: { label: 'In office', tone: 'success' },
@@ -28,7 +28,6 @@ function MemberHistory({ person, onClose }) {
             <div>
               <div className="bold">{formatDateLong(d.date)}</div>
               <div className="small muted">{formatTime(d.first_in)} – {d.last_out ? formatTime(d.last_out) : d.has_missed_checkout ? 'missed' : 'in progress'}</div>
-              {d.outside_minutes != null && <div className="tiny muted">Outside office: {humanMinutes(d.outside_minutes)}</div>}
             </div>
             <div style={{ textAlign: 'right' }}>
               <div className="mono bold">{formatWorkDuration(d.minutes)}</div>
@@ -107,12 +106,10 @@ function DayView() {
                     <div className="tiny muted ellipsis">
                       {r.first_in ? `${formatTime(r.first_in)} – ${r.last_out ? formatTime(r.last_out) : 'now'}` : r.user.designation || ''}
                       {r.leave ? ` · ${r.leave}` : ''}
-                      {r.outside_minutes > 0 ? ` · outside ${humanMinutes(r.outside_minutes)}` : ''}
                     </div>
                   </div>
                   <div className="stack-sm" style={{ alignItems: 'flex-end', gap: 4 }}>
                     <Chip tone={STATUS[r.status]?.tone}>{STATUS[r.status]?.label || r.status}</Chip>
-                    {r.currently_outside && <Chip tone="warning">Outside now</Chip>}
                     {r.minutes > 0 && <span className="mono small bold">{formatMinutes(r.minutes)}</span>}
                   </div>
                 </button>

@@ -38,11 +38,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-native_origins = ["https://localhost", "capacitor://localhost"]
-allowed_origins = list(dict.fromkeys([*settings.cors_origin_list, *native_origins]))
-if allowed_origins:
+if settings.cors_origin_list:
     app.add_middleware(
-        CORSMiddleware, allow_origins=allowed_origins, allow_credentials=False,
+        CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=False,
         allow_methods=["*"], allow_headers=["Authorization", "Content-Type"],
     )
 

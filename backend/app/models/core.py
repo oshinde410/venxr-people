@@ -35,10 +35,6 @@ class CompanySettings(TenantScoped, Base):
             "location_check_interval_hours BETWEEN 1 AND 8",
             name="ck_company_settings_location_interval",
         ),
-        CheckConstraint(
-            "presence_check_interval_minutes BETWEEN 2 AND 30",
-            name="ck_company_settings_presence_interval",
-        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -49,11 +45,6 @@ class CompanySettings(TenantScoped, Base):
     # Comma-separated ISO weekday numbers treated as non-working (6=Sat, 7=Sun).
     weekend_days: Mapped[str] = mapped_column(String(20), default="6,7")
     location_check_interval_hours: Mapped[int] = mapped_column(Integer, default=2)
-    # While the app is open during an office session, presence is sampled this often to
-    # measure time spent outside the office.
-    presence_check_interval_minutes: Mapped[int] = mapped_column(
-        Integer, default=5, server_default=text("5"),
-    )
     logo_file_id: Mapped[int | None] = mapped_column(
         ForeignKey("stored_files.id", name="fk_company_settings_logo_file", ondelete="SET NULL"),
     )
@@ -109,8 +100,10 @@ class User(TenantScoped, Base):
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     location_consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     location_monitoring_consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-    # Version 3 covers periodic presence and Android foreground-service Wi-Fi monitoring.
-    location_monitoring_consent_version: Mapped[int | None] = mapped_column(Integer)
+    auto_attendance_consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    suppress_auto_checkin_until_exit: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"),
+    )
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
@@ -139,7 +132,6 @@ class Office(TenantScoped, Base):
         CheckConstraint("radius_m >= 20 AND radius_m <= 5000", name="ck_offices_radius"),
         CheckConstraint("geofence_type IN ('CIRCLE', 'POLYGON')", name="ck_offices_geofence_type"),
         CheckConstraint("boundary_buffer_m BETWEEN 0 AND 200", name="ck_offices_boundary_buffer"),
-        CheckConstraint("wifi_min_rssi BETWEEN -90 AND -30", name="ck_offices_wifi_min_rssi"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -151,32 +143,9 @@ class Office(TenantScoped, Base):
     geofence_type: Mapped[str] = mapped_column(String(10), default="CIRCLE", server_default=text("'CIRCLE'"))
     boundary: Mapped[list | None] = mapped_column(JSON)
     boundary_buffer_m: Mapped[int] = mapped_column(Integer, default=20, server_default=text("20"))
-    wifi_min_rssi: Mapped[int] = mapped_column(Integer, default=-70, server_default=text("-70"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
-
-    networks: Mapped[list["OfficeNetwork"]] = relationship(
-        back_populates="office", cascade="all, delete-orphan", order_by="OfficeNetwork.id",
-    )
-
-
-class OfficeNetwork(TenantScoped, Base):
-    """An HR-authorized Wi-Fi access point identified by its SSID and BSSID."""
-
-    __tablename__ = "office_networks"
-    __table_args__ = (
-        UniqueConstraint("tenant_id", "bssid", name="uq_office_networks_tenant_bssid"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    office_id: Mapped[int] = mapped_column(ForeignKey("offices.id", ondelete="CASCADE"), index=True)
-    ssid: Mapped[str] = mapped_column(String(32))
-    bssid: Mapped[str] = mapped_column(String(17))
-    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-
-    office: Mapped[Office] = relationship(back_populates="networks")
 
 
 class Holiday(TenantScoped, Base):

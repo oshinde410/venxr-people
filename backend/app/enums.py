@@ -25,6 +25,7 @@ class SessionStatus(StrEnum):
 
 class ClosedBy(StrEnum):
     USER = "USER"
+    AUTO_GEOFENCE = "AUTO_GEOFENCE"
     REGULARISATION = "REGULARISATION"
     ADMIN = "ADMIN"
 
