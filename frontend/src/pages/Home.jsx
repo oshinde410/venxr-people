@@ -1,11 +1,11 @@
 import { Link } from 'react-router-dom'
-import { Award, CalendarDays, ChevronRight, ClipboardCheck, Laptop, Receipt, Users } from 'lucide-react'
+import { Award, Building2, CalendarDays, ChevronRight, ClipboardCheck, Clock3, Laptop, MapPin, Receipt, ShieldCheck, Users } from 'lucide-react'
 import { useAuth, ROLE_LABELS } from '../auth/AuthContext'
 import AttendanceCard from '../components/AttendanceCard'
 import Avatar from '../components/Avatar'
 import { BadgeIcon } from '../components/icons.jsx'
 import { useApi } from '../hooks/useApi'
-import { Card, Empty, Stat } from '../components/ui'
+import { Button, Card, Empty, Stat } from '../components/ui'
 import { formatDate, greeting } from '../utils/format'
 
 function PendingApprovals() {
@@ -50,8 +50,108 @@ function TeamToday() {
   )
 }
 
+function SetupHealthRow({ icon: Icon, label, query, summary, to, ready = true }) {
+  const status = query.error ? 'Unavailable' : query.loading ? 'Loading' : ready ? 'OK' : 'Review'
+  const isReady = !query.loading && !query.error && ready
+  return (
+    <div className="setup-health-row">
+      <Icon size={19} aria-hidden />
+      <div className="grow">
+        <strong>{label}</strong>
+        <span>{query.error ? 'Could not load this information.' : query.loading ? 'Checking current setup…' : summary}</span>
+      </div>
+      {query.error
+        ? <Button size="sm" variant="secondary" onClick={query.reload}>Retry</Button>
+        : <span className={`setup-health-status ${isReady ? 'is-ready' : 'needs-review'}`}>{status}</span>}
+      {to && <Link to={to} className="setup-health-link" aria-label={`Open ${label}`}><ChevronRight size={18} /></Link>}
+    </div>
+  )
+}
+
+function SetupHealth() {
+  const { isSuperAdmin } = useAuth()
+  const year = new Date().getFullYear()
+  const offices = useApi('/offices', { enabled: isSuperAdmin })
+  const employees = useApi('/employees', { params: { include_inactive: true }, enabled: isSuperAdmin })
+  const holidays = useApi('/holidays', { params: { year }, enabled: isSuperAdmin })
+  const audit = useApi('/audit-logs', { enabled: isSuperAdmin })
+  const people = employees.data || []
+  const active = people.filter((person) => person.is_active)
+  const inactive = people.length - active.length
+  const admins = active.filter((person) => person.role === 'HR_ADMIN').length
+  const superAdmins = active.filter((person) => person.role === 'SUPER_ADMIN').length
+  const activeOffices = (offices.data || []).filter((office) => office.is_active)
+  const rolesReady = superAdmins > 0 && admins > 0
+
+  return (
+    <div className="stack-sm">
+      <Card
+        title="Setup health"
+        className="setup-health-card"
+        action={<Link to="/admin/settings" className="small bold">Organisation</Link>}
+      >
+        <div className="setup-health-list">
+          <SetupHealthRow
+            icon={MapPin}
+            label="Offices"
+            query={offices}
+            summary={`${activeOffices.length} active${activeOffices[0] ? ` · ${activeOffices[0].name}` : ''}`}
+            to="/admin/settings"
+            ready={activeOffices.length > 0}
+          />
+          <SetupHealthRow
+            icon={ShieldCheck}
+            label="Roles"
+            query={employees}
+            summary={`${superAdmins} Super-admin · ${admins} HR Admin`}
+            to="/admin/employees"
+            ready={rolesReady}
+          />
+          <SetupHealthRow
+            icon={Users}
+            label="Employees"
+            query={employees}
+            summary={`${active.length} active · ${inactive} deactivated`}
+            to="/admin/employees"
+            ready={active.length > 0}
+          />
+          <SetupHealthRow
+            icon={CalendarDays}
+            label={`Holidays ${year}`}
+            query={holidays}
+            summary={`${holidays.data?.length || 0} dates configured`}
+            to="/admin/settings"
+            ready={Boolean(holidays.data?.length)}
+          />
+          <SetupHealthRow
+            icon={Clock3}
+            label="Audit log"
+            query={audit}
+            summary={`${audit.data?.length || 0} recent actions`}
+            to="/admin/settings"
+          />
+        </div>
+      </Card>
+      <div className="home-org-links">
+        <Link to="/admin/settings" className="home-org-link">
+          <Building2 size={20} /><span><strong>Organisation</strong><small>Branding, details, offices</small></span><ChevronRight size={18} />
+        </Link>
+        <Link to="/admin/employees" className="home-org-link">
+          <Users size={20} /><span><strong>Company</strong><small>Employees and imports</small></span><ChevronRight size={18} />
+        </Link>
+        <Link to="/admin/employees" className="home-org-link">
+          <ShieldCheck size={20} /><span><strong>Roles</strong><small>Review employee access</small></span><ChevronRight size={18} />
+        </Link>
+        <Link to="/admin/settings" className="home-org-link">
+          <Clock3 size={20} /><span><strong>Auditing</strong><small>Review recent activity</small></span><ChevronRight size={18} />
+        </Link>
+      </div>
+    </div>
+  )
+}
+
 export default function Home() {
-  const { user, isManager } = useAuth()
+  const { user, isManager, isSuperAdmin } = useAuth()
   const balances = useApi('/leave/balances/me')
   const feed = useApi('/badges/feed', { params: { limit: 5 } })
   const firstName = user.full_name.split(' ')[0]
@@ -67,6 +167,8 @@ export default function Home() {
       </div>
 
       <AttendanceCard compact />
+
+      {isSuperAdmin && <SetupHealth />}
 
       <div className="grid-2">
         <Link to="/leave" className="btn btn-secondary btn-lg"><CalendarDays size={20} /> Apply leave</Link>

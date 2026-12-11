@@ -3,6 +3,7 @@ import { useAuth } from './auth/AuthContext'
 import Layout from './components/Layout'
 import StatusPage from './components/StatusPage'
 import { Spinner } from './components/ui'
+import Logo from './components/Logo'
 import Login from './pages/Login'
 import ChangePassword from './pages/ChangePassword'
 import Home from './pages/Home'
@@ -36,7 +37,20 @@ function Guard({ allow, children }) {
 
 export default function App() {
   const auth = useAuth()
-  if (auth.loading) return <div className="auth-wrap"><Spinner label="Loading Venxr People…" /></div>
+  if (auth.loading) {
+    return (
+      <div className="splash-screen">
+        <div className="splash-glow" aria-hidden="true" />
+        <div className="splash-brand">
+          <Logo size={60} color="#FFFFFF" />
+          <strong>Venxr People</strong>
+          <span>Attendance · Leave · WFH</span>
+        </div>
+        <Spinner label="Getting your workspace ready…" />
+        <div className="splash-home-indicator" aria-hidden="true" />
+      </div>
+    )
+  }
   if (!auth.user) {
     return (
       <Routes>

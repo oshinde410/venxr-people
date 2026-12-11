@@ -1,6 +1,9 @@
 import re
 import secrets
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from datetime import date
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -16,6 +19,7 @@ from app.schemas.auth import (
 )
 from app.schemas.common import Message, UserOut
 from app.security import create_access_token, hash_password, verify_password
+from app.services.files import IMAGE_TYPES, save_upload
 from app.services.notify import audit, notify_approvers
 from app.services.organizations import VENXR_EMAIL_DOMAINS, organization_for_email
 from app.services.ratelimit import login_limiter
@@ -84,8 +88,9 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     return _create_access_result(user)
 
 
-@router.post("/register", response_model=Message, status_code=202)
-def register(body: RegisterIn, db: Session = Depends(get_db)):
+async def _submit_public_registration(
+    body: RegisterIn, db: Session, profile_image: UploadFile | None = None,
+):
     email = str(body.email).lower()
     organization = _organization_for_email(db, email)
     if organization is None:
@@ -106,6 +111,10 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
         existing.approved_by_id = None
         existing.approved_at = None
         existing.rejection_reason = None
+        if "birth_date" in body.model_fields_set:
+            existing.birth_date = body.birth_date
+        if "phone" in body.model_fields_set:
+            existing.phone = body.phone.strip() if body.phone else None
         existing.token_version += 1
         user = existing
     else:
@@ -115,6 +124,8 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
             full_name=body.full_name.strip(),
             role=body.requested_role,
             password_hash=hash_password(body.password),
+            birth_date=body.birth_date,
+            phone=body.phone.strip() if body.phone else None,
             must_change_password=False,
             is_active=False,
             approval_status="PENDING",
@@ -123,12 +134,40 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
 
     db.info["tenant_id"] = organization.id
     db.flush()
+    if profile_image is not None:
+        image = await save_upload(
+            db, profile_image, user, IMAGE_TYPES - {"image/heic", "image/heif"},
+            get_settings().max_photo_bytes,
+        )
+        user.photo_file_id = image.id
     notify_approvers(
         db, user, "Registration approval needed", f"{user.full_name} requested access.",
         "/admin/employees?registrations",
     )
     db.commit()
     return Message(message="Registration submitted. HR or the Super-admin must approve your account.")
+
+
+@router.post("/register", response_model=Message, status_code=202)
+async def register(body: RegisterIn, db: Session = Depends(get_db)):
+    return await _submit_public_registration(body, db)
+
+
+@router.post("/register-with-profile", response_model=Message, status_code=202)
+async def register_with_profile(
+    email: str = Form(...), full_name: str = Form(...), password: str = Form(...),
+    requested_role: Role = Form(default=Role.EMPLOYEE), birth_date: date | None = Form(default=None),
+    phone: str | None = Form(default=None, max_length=30),
+    profile_image: UploadFile | None = File(default=None), db: Session = Depends(get_db),
+):
+    try:
+        body = RegisterIn(
+            email=email, full_name=full_name, password=password, requested_role=requested_role,
+            birth_date=birth_date, phone=phone or None,
+        )
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors(include_url=False)) from exc
+    return await _submit_public_registration(body, db, profile_image)
 
 
 @router.post("/register-company", response_model=TokenOut, status_code=201)
@@ -198,6 +237,9 @@ def pending_registrations(_: User = Depends(require_admin), db: Session = Depend
             full_name=user.full_name,
             requested_role=user.role,
             created_at=user.created_at.isoformat(),
+            birth_date=user.birth_date,
+            phone=user.phone,
+            has_photo=user.photo_file_id is not None,
         )
         for user in pending
     ]

@@ -401,3 +401,39 @@ def test_google_registration_is_pending_and_scoped_to_email_domain(client, db, m
     google_user = db.query(User).filter_by(email="google.user@venxr-test.com").one()
     assert google_user.approval_status == "PENDING"
     assert google_user.google_sub == "google-subject"
+
+
+def test_registration_with_profile_details_is_visible_to_hr(client, org):
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    response = client.post(
+        "/api/auth/register-with-profile",
+        data={
+            "email": "profile.person@venxr-test.com",
+            "full_name": "Profile Person",
+            "password": "a-secure-password",
+            "requested_role": "EMPLOYEE",
+            "birth_date": "1995-04-12",
+            "phone": "+91 98765 43210",
+        },
+        files={"profile_image": ("me.png", png, "image/png")},
+    )
+    assert response.status_code == 202, response.text
+
+    pending = client.get("/api/auth/registrations/pending", headers=auth(org["hr"]))
+    registration = next(item for item in pending.json() if item["email"] == "profile.person@venxr-test.com")
+    assert registration["birth_date"] == "1995-04-12"
+    assert registration["phone"] == "+91 98765 43210"
+    assert registration["has_photo"] is True
+
+    photo = client.get(f"/api/employees/{registration['id']}/photo", headers=auth(org["hr"]))
+    assert photo.status_code == 200 and photo.content == png
+
+
+def test_registration_with_profile_rejects_invalid_details(client, org):
+    response = client.post("/api/auth/register-with-profile", data={
+        "email": "future.person@venxr-test.com",
+        "full_name": "Future Person",
+        "password": "a-secure-password",
+        "birth_date": "2999-01-01",
+    })
+    assert response.status_code == 422

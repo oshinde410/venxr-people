@@ -4,6 +4,8 @@ import { api, downloadFile, errorMessage } from '../../api/client'
 import { useAuth } from '../../auth/AuthContext'
 import { useApi } from '../../hooks/useApi'
 import { useToast } from '../../components/Toast'
+import Avatar from '../../components/Avatar'
+import { formatDate } from '../../utils/format'
 import { Alert, Button, Card, Field, Loadable, Modal, PageHead, StatusChip } from '../../components/ui'
 
 const emptyPerson = {
@@ -173,9 +175,16 @@ export default function Employees() {
             <div className="list">
               {registrations.data.map((registration) => (
                 <div className="list-item" key={registration.id}>
+                  <Avatar person={{ id: registration.id, full_name: registration.full_name, has_photo: registration.has_photo }} size="lg" />
                   <div className="grow">
                     <div className="bold">{registration.full_name}</div>
                     <div className="tiny muted">{registration.email} · {registration.requested_role.replace('_', ' ')}</div>
+                    <div className="registration-details small">
+                      <span><span className="muted">Birth date:</span> {formatDate(registration.birth_date, { year: 'numeric' })}</span>
+                      <span><span className="muted">Phone:</span> {registration.phone ? <a href={`tel:${registration.phone}`}>{registration.phone}</a> : '—'}</span>
+                      <span><span className="muted">Photo:</span> {registration.has_photo ? 'Uploaded' : 'Not provided'}</span>
+                      <span><span className="muted">Requested:</span> {formatDate(registration.created_at, { year: 'numeric' })}</span>
+                    </div>
                   </div>
                   <div className="row wrap">
                     <Button size="sm" onClick={() => approveRegistration(registration)} loading={busy}>Approve</Button>
