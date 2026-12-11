@@ -174,11 +174,6 @@ export default function AttendanceCard({ onChange, compact = false }) {
         {today?.wfh_approved && !active && <span className="status-pill"><Laptop size={14} /> WFH approved today</span>}
       </div>
 
-      <div style={{ marginTop: 16 }}>
-        <div className="timer" aria-live="off">{formatMinutes(liveMinutes)}</div>
-        <div className="timer-label">hours : minutes worked today</div>
-      </div>
-
       <div className="attendance-map">
         <MapPreview offices={geofences} locations={locationPoints} height={compact ? 180 : 230} />
         <div className="map-legend" aria-label="Map legend">
@@ -191,6 +186,11 @@ export default function AttendanceCard({ onChange, compact = false }) {
         </div>
         <p className="tiny muted">OpenStreetMap tile requests reveal the approximate map area.</p>
         {mapStatus}
+      </div>
+
+      <div style={{ marginTop: 16 }}>
+        <div className="timer" aria-live="off">{formatMinutes(liveMinutes)}</div>
+        <div className="timer-label">hours : minutes worked today</div>
       </div>
 
       {!compact && today && (

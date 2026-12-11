@@ -3,6 +3,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
 const DEFAULT_CENTER = [20.5937, 78.9629]
+const EMPTY_LIST = []
 
 function coordinate(value, min, max) {
   if (value === '' || value === null || value === undefined) return null
@@ -10,13 +11,14 @@ function coordinate(value, min, max) {
   return Number.isFinite(parsed) && parsed >= min && parsed <= max ? parsed : null
 }
 
-export default function MapPreview({ offices = [], locations = [], latitude, longitude, radius_m, height = 260 }) {
+export default function MapPreview({ offices = EMPTY_LIST, locations = EMPTY_LIST, latitude, longitude, radius_m, height = 260 }) {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const layersRef = useRef(null)
 
   useEffect(() => {
-    const map = L.map(containerRef.current, { scrollWheelZoom: false }).setView(DEFAULT_CENTER, 5)
+    const map = L.map(containerRef.current, { scrollWheelZoom: false, zoomControl: false }).setView(DEFAULT_CENTER, 5)
+    L.control.zoom({ position: 'bottomright' }).addTo(map)
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>',
@@ -67,6 +69,7 @@ export default function MapPreview({ offices = [], locations = [], latitude, lon
           radius,
           color: '#070744',
           weight: 2,
+          dashArray: '4 5',
           fillColor: '#83C2F8',
           fillOpacity: 0.24,
         }).addTo(layers)
@@ -74,12 +77,13 @@ export default function MapPreview({ offices = [], locations = [], latitude, lon
       } else {
         bounds.extend(center)
       }
-      L.circleMarker(center, {
-        radius: 7,
-        color: '#FFFFFF',
-        weight: 2,
-        fillColor: '#070744',
-        fillOpacity: 1,
+      L.marker(center, {
+        icon: L.divIcon({
+          className: 'map-office-pin',
+          html: '<span></span>',
+          iconSize: [18, 24],
+          iconAnchor: [9, 22],
+        }),
       }).bindTooltip(office.name || 'Office').addTo(layers)
     })
 
@@ -104,5 +108,27 @@ export default function MapPreview({ offices = [], locations = [], latitude, lon
     return () => window.clearTimeout(resizeTimer)
   }, [offices, locations, latitude, longitude, radius_m])
 
-  return <div ref={containerRef} className="map-preview" style={{ height }} aria-label="Map showing office geofences and your attendance locations" />
+  const isOfficePreview = latitude !== undefined || longitude !== undefined
+  const office = offices.find((item) => coordinate(item.latitude, -90, 90) !== null && coordinate(item.longitude, -180, 180) !== null)
+  const officeLabel = isOfficePreview
+    ? 'Office preview'
+    : offices.length === 1
+      ? office?.name || 'Office'
+      : offices.length > 1
+        ? `${offices.length} office locations`
+        : 'Office location'
+  const radius = isOfficePreview ? radius_m : offices.length === 1 ? office?.radius_m : null
+  const radiusLabel = Number.isFinite(Number(radius)) && Number(radius) > 0
+    ? `${Math.round(Number(radius))} m radius`
+    : offices.length > 1
+      ? 'Geofence radii'
+      : 'Geofence radius'
+
+  return (
+    <div className="map-preview-frame">
+      <div ref={containerRef} className="map-preview" style={{ height }} role="img" aria-label="Map showing office geofences and your attendance locations" />
+      <span className="map-preview-badge map-office-badge">{officeLabel}</span>
+      <span className="map-preview-badge map-radius-badge">{radiusLabel}</span>
+    </div>
+  )
 }

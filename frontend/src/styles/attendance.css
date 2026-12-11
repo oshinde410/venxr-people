@@ -17,8 +17,16 @@
 .locating { display: flex; gap: var(--s1); align-items: center; color: var(--muted); font-size: 14px; }
 .day-row { display: grid; grid-template-columns: 1fr auto; gap: 4px var(--s2); padding: 12px 0; border-bottom: 1px solid var(--line); }
 .day-row:last-child { border-bottom: none; }
-.map-preview { width: 100%; min-height: 160px; border: 1.5px solid var(--navy); border-radius: 12px; box-shadow: 2px 3px 0 var(--navy); overflow: hidden; background: var(--lavender); isolation: isolate; }
+.map-preview-frame { position: relative; width: 100%; border: 1.5px solid var(--navy); border-radius: 12px; box-shadow: 2px 3px 0 var(--navy); overflow: hidden; background: var(--lavender); isolation: isolate; }
+.map-preview { width: 100%; min-height: 160px; background: var(--lavender); }
 .map-preview .leaflet-container { width: 100%; height: 100%; font-family: var(--font-body); }
+.map-preview .leaflet-tile { filter: saturate(.72) brightness(1.04); }
+.map-preview-badge { position: absolute; z-index: 600; top: 10px; max-width: 46%; overflow: hidden; padding: 3px 9px; border: 1px solid var(--navy); border-radius: var(--pill); background: var(--periwinkle); box-shadow: 2px 2px 0 var(--navy); color: var(--navy); font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.map-office-badge { left: 10px; }
+.map-radius-badge { right: 10px; }
+.map-office-pin { border: 0; background: transparent; }
+.map-office-pin::before { position: absolute; top: 3px; left: 2px; width: 13px; height: 13px; border: 2px solid var(--navy); border-radius: 50% 50% 50% 0; background: #FFFFFF; box-shadow: 2px 2px 0 var(--navy); content: ''; transform: rotate(-45deg); }
+.map-office-pin::after { position: absolute; top: 8px; left: 7px; width: 5px; height: 5px; border-radius: 50%; background: var(--navy); content: ''; }
 .attendance-map { margin-top: var(--s2); }
 .map-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 0; color: var(--muted); font-size: 11px; }
 .map-legend span { display: inline-flex; align-items: center; gap: 6px; }
