@@ -1,7 +1,7 @@
 .punch-card { background: var(--lavender); color: var(--navy); border: 1.5px solid var(--navy); border-radius: 16px; padding: var(--s2); position: relative; overflow: visible; box-shadow: var(--shadow-card); }
 .punch-card h2, .punch-card h3 { color: var(--navy); }
 .punch-card .muted-dark { color: var(--muted); font-size: 13px; }
-.timer { font-family: var(--font-heading); font-weight: 700; font-size: 48px; letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--navy); }
+.timer { font-family: var(--font-heading); font-weight: 700; font-size: clamp(24px, 7.5vw, 42px); letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--navy); }
 .timer-label { color: var(--muted); font-size: 12px; font-weight: 500; }
 .punch-card .btn-primary { background: var(--navy); color: var(--white); }
 .punch-card .btn-primary:hover:not(:disabled) { background: #11115E; }

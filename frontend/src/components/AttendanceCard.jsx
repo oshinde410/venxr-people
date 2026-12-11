@@ -5,7 +5,7 @@ import { api, errorCode, errorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { explainGeoError, useGeolocation } from '../hooks/useGeolocation'
 import { useApi, useNow, useOnline } from '../hooks/useApi'
-import { formatMinutes, formatTime, humanMinutes } from '../utils/format'
+import { formatTime, formatWorkDuration } from '../utils/format'
 import { Alert, Button, Modal } from './ui'
 import MapPreview from './MapPreview'
 import { useToast } from './Toast'
@@ -171,7 +171,7 @@ export default function AttendanceCard({ onChange, compact = false }) {
     try {
       const { data } = await api.post('/attendance/check-out', { position, location_status: locationStatus })
       apply(data)
-      toast(`Checked out. ${humanMinutes(data.total_minutes)} today.`)
+      toast(`Checked out. ${formatWorkDuration(data.total_minutes)} today.`)
     } catch (e) {
       setProblem({ message: errorMessage(e), retry: e.response ? null : doCheckOut })
       if (errorCode(e)) load()
@@ -223,8 +223,8 @@ export default function AttendanceCard({ onChange, compact = false }) {
       </div>
 
       <div style={{ marginTop: 16 }}>
-        <div className="timer" aria-live="off">{formatMinutes(liveMinutes)}</div>
-        <div className="timer-label">hours : minutes worked today</div>
+        <div className="timer" aria-live="off">{formatWorkDuration(liveMinutes)}</div>
+        <div className="timer-label">worked today</div>
       </div>
 
       {!compact && today && (
@@ -345,7 +345,7 @@ export default function AttendanceCard({ onChange, compact = false }) {
       <Modal open={confirmOut} onClose={() => setConfirmOut(false)} title="Check out now?">
         <div className="stack">
           <p className="small muted">Office check-in areas are shown for reference. You can check out from anywhere.</p>
-          <p>You have worked <strong>{humanMinutes(liveMinutes)}</strong> today. You can check out from anywhere.</p>
+          <p>You have worked <strong>{formatWorkDuration(liveMinutes)}</strong> today. You can check out from anywhere.</p>
           <div className="row">
             <Button variant="secondary" className="grow" onClick={() => setConfirmOut(false)}>Cancel</Button>
             <Button className="grow" onClick={doCheckOut}>Check out</Button>

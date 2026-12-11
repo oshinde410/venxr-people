@@ -13,7 +13,7 @@ export function formatMinutes(total) {
 
 export function formatWorkDuration(total) {
   const [h, m] = splitMinutes(total)
-  return `${String(h).padStart(2, '0')} hr : ${String(m).padStart(2, '0')} min`
+  return `${String(h).padStart(2, '0')} Hr : ${String(m).padStart(2, '0')} Min`
 }
 
 export function humanMinutes(total) {

@@ -9,9 +9,9 @@ describe('format utilities', () => {
   })
 
   it('formats attendance history durations with hour and minute labels', () => {
-    expect(formatWorkDuration(495)).toBe('08 hr : 15 min')
-    expect(formatWorkDuration(0)).toBe('00 hr : 00 min')
-    expect(formatWorkDuration(-5)).toBe('00 hr : 00 min')
+    expect(formatWorkDuration(495)).toBe('08 Hr : 15 Min')
+    expect(formatWorkDuration(0)).toBe('00 Hr : 00 Min')
+    expect(formatWorkDuration(-5)).toBe('00 Hr : 00 Min')
   })
 
   it('formats Indian currency and statuses', () => {
