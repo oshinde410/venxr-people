@@ -16,3 +16,8 @@ Major route groups:
 
 The server is the authority for all authorization and GPS decisions. API errors use a string or
 an object such as `{"detail":{"code":"OUTSIDE_GEOFENCE","message":"..."}}`.
+
+`GET /api/attendance/me/today` includes `location_points` for the authenticated employee's current
+day office check-ins and check-outs. These coordinates are not included in manager, team, history
+or export responses. The attendance map uses OpenStreetMap tiles, whose requested areas can reveal
+approximate locations to the tile provider.

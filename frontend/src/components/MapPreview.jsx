@@ -10,7 +10,7 @@ function coordinate(value, min, max) {
   return Number.isFinite(parsed) && parsed >= min && parsed <= max ? parsed : null
 }
 
-export default function MapPreview({ offices = [], latitude, longitude, radius_m, height = 260 }) {
+export default function MapPreview({ offices = [], locations = [], latitude, longitude, radius_m, height = 260 }) {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const layersRef = useRef(null)
@@ -41,7 +41,7 @@ export default function MapPreview({ offices = [], latitude, longitude, radius_m
 
     layers.clearLayers()
     const bounds = L.latLngBounds([])
-    const locations = offices
+    const officeLocations = offices
       .map((office) => ({
         ...office,
         lat: coordinate(office.latitude, -90, 90),
@@ -50,7 +50,7 @@ export default function MapPreview({ offices = [], latitude, longitude, radius_m
       .filter((office) => office.lat !== null && office.lng !== null)
 
     if (latitude !== undefined || longitude !== undefined) {
-      locations.push({
+      officeLocations.push({
         name: 'Office preview',
         lat: coordinate(latitude, -90, 90),
         lng: coordinate(longitude, -180, 180),
@@ -58,7 +58,7 @@ export default function MapPreview({ offices = [], latitude, longitude, radius_m
       })
     }
 
-    locations.forEach((office) => {
+    officeLocations.forEach((office) => {
       if (office.lat === null || office.lng === null) return
       const center = [office.lat, office.lng]
       const radius = Number(office.radius_m)
@@ -83,11 +83,26 @@ export default function MapPreview({ offices = [], latitude, longitude, radius_m
       }).bindTooltip(office.name || 'Office').addTo(layers)
     })
 
+    locations.forEach((location) => {
+      const lat = coordinate(location.latitude, -90, 90)
+      const lng = coordinate(location.longitude, -180, 180)
+      if (lat === null || lng === null) return
+      const isCheckIn = location.action === 'CHECK_IN'
+      L.circleMarker([lat, lng], {
+        radius: 8,
+        color: '#FFFFFF',
+        weight: 2,
+        fillColor: isCheckIn ? '#09866B' : '#D54B59',
+        fillOpacity: 1,
+      }).bindTooltip(isCheckIn ? 'Your check-in location' : 'Your check-out location').addTo(layers)
+      bounds.extend([lat, lng])
+    })
+
     if (bounds.isValid()) map.fitBounds(bounds, { padding: [28, 28], maxZoom: 16 })
     else map.setView(DEFAULT_CENTER, 5)
     const resizeTimer = window.setTimeout(() => map.invalidateSize(), 0)
     return () => window.clearTimeout(resizeTimer)
-  }, [offices, latitude, longitude, radius_m])
+  }, [offices, locations, latitude, longitude, radius_m])
 
-  return <div ref={containerRef} className="map-preview" style={{ height }} aria-label="Map showing office locations and geofence radius" />
+  return <div ref={containerRef} className="map-preview" style={{ height }} aria-label="Map showing office geofences and your attendance locations" />
 }

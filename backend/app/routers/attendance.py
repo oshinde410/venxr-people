@@ -13,8 +13,8 @@ from app.deps import get_current_user, require_manager_or_admin
 from app.enums import AttendanceMode, ClosedBy, RequestStatus, SessionStatus
 from app.models import AttendanceSession, LeaveRequest, RegularisationRequest, User, WfhDate, WfhRequest
 from app.schemas.attendance import (
-    CheckInIn, CheckOutIn, DaySummary, DecisionIn, RegularisationIn, RegularisationOut, SessionOut,
-    TeamDayOut, TeamRow, TodayOut,
+    AttendanceLocationOut, CheckInIn, CheckOutIn, DaySummary, DecisionIn, RegularisationIn,
+    RegularisationOut, SessionOut, TeamDayOut, TeamRow, TodayOut,
 )
 from app.schemas.common import UserBrief
 from app.services import clock, hierarchy
@@ -58,6 +58,20 @@ def _today_payload(db: Session, user: User) -> TodayOut:
         state = "CHECKED_OUT"
     else:
         state = "NOT_CHECKED_IN"
+    location_points: list[AttendanceLocationOut] = []
+    for session in summary["sessions"]:
+        if session.mode != AttendanceMode.OFFICE:
+            continue
+        if session.check_in_lat is not None and session.check_in_lng is not None:
+            location_points.append(AttendanceLocationOut(
+                session_id=session.id, action="CHECK_IN",
+                latitude=session.check_in_lat, longitude=session.check_in_lng,
+            ))
+        if session.check_out_lat is not None and session.check_out_lng is not None:
+            location_points.append(AttendanceLocationOut(
+                session_id=session.id, action="CHECK_OUT",
+                latitude=session.check_out_lat, longitude=session.check_out_lng,
+            ))
     db.commit()
     return TodayOut(
         date=today, server_time=now, status=state,
@@ -68,6 +82,7 @@ def _today_payload(db: Session, user: User) -> TodayOut:
         leave=_leave_label(approved_leave_on(db, user.id, today)),
         missed_checkouts=[SessionOut.of(s, 0) for s in missed],
         location_consent_given=user.location_consent_at is not None,
+        location_points=location_points,
     )
 
 

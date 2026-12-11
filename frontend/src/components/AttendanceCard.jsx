@@ -11,6 +11,7 @@ import MapPreview from './MapPreview'
 import { useToast } from './Toast'
 
 const NO_GEOFENCES = []
+const NO_LOCATIONS = []
 
 /**
  * The daily check-in / check-out card. Success is only shown after the server confirms;
@@ -31,9 +32,7 @@ export default function AttendanceCard({ onChange, compact = false }) {
   const offsetRef = useRef(0)                     // server clock - device clock (ms)
   const pendingAction = useRef(null)
   const now = useNow(1000)
-  const officeGeofences = useApi('/offices/geofences', {
-    enabled: consentOpen || confirmIn || confirmOut,
-  })
+  const officeGeofences = useApi('/offices/geofences')
 
   // Keep the latest callback in a ref so an inline `onChange` prop doesn't re-trigger loading.
   const onChangeRef = useRef(onChange)
@@ -154,6 +153,7 @@ export default function AttendanceCard({ onChange, compact = false }) {
 
   const onLeaveFullDay = today?.leave && !/half/.test(today.leave)
   const geofences = officeGeofences.data || NO_GEOFENCES
+  const locationPoints = today?.location_points || NO_LOCATIONS
   const mapStatus = officeGeofences.loading
     ? <p className="tiny muted" role="status">Loading office map…</p>
     : officeGeofences.error
@@ -177,6 +177,20 @@ export default function AttendanceCard({ onChange, compact = false }) {
       <div style={{ marginTop: 16 }}>
         <div className="timer" aria-live="off">{formatMinutes(liveMinutes)}</div>
         <div className="timer-label">hours : minutes worked today</div>
+      </div>
+
+      <div className="attendance-map">
+        <MapPreview offices={geofences} locations={locationPoints} height={compact ? 180 : 230} />
+        <div className="map-legend" aria-label="Map legend">
+          <span><i className="map-legend-geofence" /> Office geofence</span>
+          <span><i className="map-legend-office" /> Office</span>
+          {locationPoints.some((point) => point.action === 'CHECK_IN') &&
+            <span><i className="map-legend-check-in" /> Your check-in</span>}
+          {locationPoints.some((point) => point.action === 'CHECK_OUT') &&
+            <span><i className="map-legend-check-out" /> Your check-out</span>}
+        </div>
+        <p className="tiny muted">OpenStreetMap tile requests reveal the approximate map area.</p>
+        {mapStatus}
       </div>
 
       {!compact && today && (
@@ -240,11 +254,9 @@ export default function AttendanceCard({ onChange, compact = false }) {
 
       <Modal open={confirmIn} onClose={() => setConfirmIn(false)} title="Check in">
         <div className="stack">
-          <MapPreview offices={geofences} height={190} />
-          {mapStatus}
           <p className="small muted">
             {pendingAction.current?.useGps
-              ? 'The circles show active office check-in areas.'
+              ? 'The attendance map shows active office check-in areas.'
               : 'WFH check-in does not use GPS. Office check-in areas are shown for reference.'}
           </p>
           <Button size="lg" block loading={busy === 'in'} disabled={Boolean(busy)} onClick={confirmCheckIn}>
@@ -255,17 +267,16 @@ export default function AttendanceCard({ onChange, compact = false }) {
 
       <Modal open={consentOpen} onClose={() => setConsentOpen(false)} title="Location for attendance">
         <div className="stack">
-          <MapPreview offices={geofences} height={160} />
-          {mapStatus}
           <div className="row" style={{ alignItems: 'flex-start' }}>
             <ShieldCheck size={28} color="var(--navy)" style={{ flexShrink: 0 }} />
             <p>Venxr People checks that you are inside the office when you check in. To do that it needs your phone's location.</p>
           </div>
           <ul className="small" style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
-            <li><strong>Only at check-in and check-out.</strong> Location is read once when you tap the button. There is no background tracking.</li>
-            <li><strong>Not shared with colleagues.</strong> Your manager and HR see your attendance status and times, and your distance from the office, not a map of where you were.</li>
+            <li><strong>Only at check-in and check-out.</strong> Location is read when you check in and, if available, when you check out. There is no background tracking.</li>
+            <li><strong>Your pins are private.</strong> Only you can see your recorded office check-in/out pins. Managers and HR see attendance status, times and distance from the office, not your map pins or raw coordinates.</li>
+            <li><strong>Map provider.</strong> OpenStreetMap receives requests for map tiles around the areas shown, which reveals their approximate locations. It does not receive your GPS coordinates directly.</li>
             <li><strong>Not stored for WFH days.</strong> On approved WFH you can check in without sharing location.</li>
-            <li><strong>Used only for attendance</strong> and kept inside Venxr. You can withdraw consent from your profile; you then won't be able to check in at the office.</li>
+            <li><strong>Used only for attendance.</strong> Coordinates are stored in Venxr and shown only to you. You can withdraw consent from your profile; you then won't be able to check in at the office.</li>
           </ul>
           <Button size="lg" block onClick={giveConsent}>I agree — continue</Button>
           <Button variant="ghost" onClick={() => setConsentOpen(false)}>Not now</Button>
@@ -274,8 +285,6 @@ export default function AttendanceCard({ onChange, compact = false }) {
 
       <Modal open={confirmOut} onClose={() => setConfirmOut(false)} title="Check out now?">
         <div className="stack">
-          <MapPreview offices={geofences} height={190} />
-          {mapStatus}
           <p className="small muted">Office check-in areas are shown for reference. You can check out from anywhere.</p>
           <p>You have worked <strong>{humanMinutes(liveMinutes)}</strong> today. You can check out from anywhere.</p>
           <div className="row">

@@ -29,6 +29,8 @@ def approve_wfh(db, user, day: date):
 
 
 def test_check_in_inside_geofence(client, db, office, org, frozen):
+    initial = client.get("/api/attendance/me/today", headers=auth(org["emp"])).json()
+    assert initial["location_points"] == []
     res = check_in(client, org["emp"], pos(40))
     assert res.status_code == 200, res.text
     body = res.json()
@@ -37,8 +39,14 @@ def test_check_in_inside_geofence(client, db, office, org, frozen):
     assert body["active_session"]["office_name"] == "Pune HQ"
     session = db.query(AttendanceSession).one()
     assert session.check_in_lat is not None and 39 < session.check_in_distance_m < 41
-    # Raw coordinates are not sent back to the client.
-    assert "latitude" not in res.text and "check_in_lat" not in res.text
+    assert body["location_points"] == [{
+        "session_id": session.id, "action": "CHECK_IN",
+        "latitude": session.check_in_lat, "longitude": session.check_in_lng,
+    }]
+    assert "check_in_lat" not in res.text
+    manager_history = client.get(f"/api/attendance/users/{org['emp'].id}/history", headers=auth(org["lead"]))
+    assert manager_history.status_code == 200
+    assert "latitude" not in manager_history.text and "location_points" not in manager_history.text
 
 
 def test_check_in_outside_geofence_rejected(client, db, office, org, frozen):
@@ -104,6 +112,7 @@ def test_check_out_from_anywhere_and_minutes_are_exact(client, db, office, org, 
     body = res.json()
     assert body["status"] == "CHECKED_OUT" and body["total_minutes"] == 515
     assert body["sessions"][0]["checkout_location"] == "CAPTURED"
+    assert [point["action"] for point in body["location_points"]] == ["CHECK_IN", "CHECK_OUT"]
 
 
 def test_check_out_without_location_still_records_time(client, db, office, org, frozen):
@@ -169,6 +178,7 @@ def test_approved_wfh_allows_remote_check_in(client, db, office, org, frozen):
     approve_wfh(db, org["emp"], date(2025, 12, 10))
     res = check_in(client, org["emp"], pos(30_000))
     assert res.status_code == 200 and res.json()["active_session"]["mode"] == "WFH"
+    assert res.json()["location_points"] == []
     session = db.query(AttendanceSession).one()
     assert session.check_in_lat is None  # home location is not stored
 

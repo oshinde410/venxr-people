@@ -14,8 +14,11 @@ Receipts and policy PDFs are stored in the database with server-side access chec
 GPS check-in is calculated by the server using Haversine distance. A request succeeds only inside
 an active office radius and within the configured GPS accuracy limit. WFH unlocks check-in only
 for an approved request covering the current work date. Authenticated users can retrieve active
-office geofences for map previews; employees' personal GPS coordinates are not returned in team or
-export views.
+office geofences for map previews. The signed-in employee's current-day office check-in/out points
+are included only in their own today response; team, manager, history and export views do not return
+those coordinates.
 
 Map previews use OpenStreetMap tiles with attribution; tile requests reveal the displayed map area
-to OpenStreetMap. Attendance maps show office geofences, not the employee's GPS position.
+to OpenStreetMap. The attendance card always shows office geofences and, after a successful office
+punch, the employee's own check-in/out points. OpenStreetMap can infer the approximate locations
+shown from the tile areas requested, but receives no GPS coordinates directly.

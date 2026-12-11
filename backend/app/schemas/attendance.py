@@ -1,5 +1,6 @@
 import math
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -53,6 +54,13 @@ class SessionOut(BaseModel):
                    checkout_location=s.check_out_location_status, minutes=minutes)
 
 
+class AttendanceLocationOut(BaseModel):
+    session_id: int
+    action: Literal["CHECK_IN", "CHECK_OUT"]
+    latitude: float
+    longitude: float
+
+
 class TodayOut(BaseModel):
     date: date
     server_time: datetime
@@ -65,6 +73,7 @@ class TodayOut(BaseModel):
     leave: str | None               # e.g. "Casual Leave (first half)" if on approved leave
     missed_checkouts: list[SessionOut]  # earlier sessions awaiting regularisation
     location_consent_given: bool
+    location_points: list[AttendanceLocationOut]
 
 
 class DaySummary(BaseModel):
