@@ -38,9 +38,16 @@ def session_minutes(session: AttendanceSession, now: datetime) -> int:
     return max(0, int((end - session.check_in_at).total_seconds() // 60))
 
 
+def office_point(office: Office) -> OfficePoint:
+    boundary = None
+    if office.geofence_type == "POLYGON" and office.boundary:
+        boundary = tuple((float(lat), float(lng)) for lat, lng in office.boundary)
+    return OfficePoint(office.id, office.name, office.latitude, office.longitude, office.radius_m,
+                       boundary, float(office.boundary_buffer_m or 0))
+
+
 def active_offices(db: Session) -> list[OfficePoint]:
-    offices = db.scalars(select(Office).where(Office.is_active.is_(True)))
-    return [OfficePoint(o.id, o.name, o.latitude, o.longitude, o.radius_m) for o in offices]
+    return [office_point(o) for o in db.scalars(select(Office).where(Office.is_active.is_(True)))]
 
 
 def get_active_session(db: Session, user_id: int) -> AttendanceSession | None:

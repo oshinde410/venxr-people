@@ -114,13 +114,20 @@ class User(TenantScoped, Base):
 
 
 class Office(TenantScoped, Base):
-    """An office geofence: a centre point and an allowed radius in metres."""
+    """An office geofence: either a circle (centre + radius) or a 4-corner polygon.
+
+    For a polygon, latitude/longitude hold the centre of the corners (used for maps), and
+    `boundary` holds the ordered corners as [[lat, lng], ...]. `boundary_buffer_m` widens the
+    polygon to absorb indoor GPS drift.
+    """
 
     __tablename__ = "offices"
     __table_args__ = (
         CheckConstraint("latitude BETWEEN -90 AND 90", name="ck_offices_lat"),
         CheckConstraint("longitude BETWEEN -180 AND 180", name="ck_offices_lng"),
         CheckConstraint("radius_m >= 20 AND radius_m <= 5000", name="ck_offices_radius"),
+        CheckConstraint("geofence_type IN ('CIRCLE', 'POLYGON')", name="ck_offices_geofence_type"),
+        CheckConstraint("boundary_buffer_m BETWEEN 0 AND 200", name="ck_offices_boundary_buffer"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -129,6 +136,9 @@ class Office(TenantScoped, Base):
     latitude: Mapped[float] = mapped_column(Float)
     longitude: Mapped[float] = mapped_column(Float)
     radius_m: Mapped[int] = mapped_column(Integer)
+    geofence_type: Mapped[str] = mapped_column(String(10), default="CIRCLE", server_default=text("'CIRCLE'"))
+    boundary: Mapped[list | None] = mapped_column(JSON)
+    boundary_buffer_m: Mapped[int] = mapped_column(Integer, default=20, server_default=text("20"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)

@@ -171,10 +171,10 @@ def office_names(_: User = Depends(get_current_user), db: Session = Depends(get_
 
 @router.post("/offices", response_model=OfficeOut, status_code=201)
 def create_office(body: OfficeIn, actor: User = Depends(require_super_admin), db: Session = Depends(get_db)):
-    office = Office(**body.model_dump())
+    office = Office(**body.model_dump(mode="json"))
     db.add(office)
     db.flush()
-    audit(db, actor, "office.created", "office", office.id, body.model_dump())
+    audit(db, actor, "office.created", "office", office.id, body.model_dump(mode="json"))
     db.commit()
     return office
 
@@ -185,11 +185,12 @@ def update_office(office_id: int, body: OfficeIn, actor: User = Depends(require_
     office = db.get(Office, office_id)
     if office is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Office not found")
-    before = OfficeOut.model_validate(office).model_dump()
-    for field, value in body.model_dump().items():
+    before = OfficeOut.model_validate(office).model_dump(mode="json")
+    after = body.model_dump(mode="json")
+    for field, value in after.items():
         setattr(office, field, value)
     # Existing sessions keep their recorded distance; only future check-ins use the new geofence.
-    audit(db, actor, "office.updated", "office", office.id, {"before": before, "after": body.model_dump()})
+    audit(db, actor, "office.updated", "office", office.id, {"before": before, "after": after})
     db.commit()
     return office
 

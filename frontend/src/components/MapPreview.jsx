@@ -11,7 +11,25 @@ function coordinate(value, min, max) {
   return Number.isFinite(parsed) && parsed >= min && parsed <= max ? parsed : null
 }
 
-export default function MapPreview({ offices = EMPTY_LIST, locations = EMPTY_LIST, latitude, longitude, radius_m, height = 260 }) {
+function validBoundary(boundary) {
+  if (!Array.isArray(boundary)) return null
+  const corners = boundary
+    .map((corner) => [coordinate(corner?.[0], -90, 90), coordinate(corner?.[1], -180, 180)])
+    .filter(([lat, lng]) => lat !== null && lng !== null)
+  return corners.length >= 3 ? corners : null
+}
+
+const GEOFENCE_STYLE = {
+  color: '#070744',
+  weight: 2,
+  dashArray: '4 5',
+  fillColor: '#83C2F8',
+  fillOpacity: 0.24,
+}
+
+export default function MapPreview({
+  offices = EMPTY_LIST, locations = EMPTY_LIST, latitude, longitude, radius_m, boundary, height = 260,
+}) {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const layersRef = useRef(null)
@@ -51,7 +69,15 @@ export default function MapPreview({ offices = EMPTY_LIST, locations = EMPTY_LIS
       }))
       .filter((office) => office.lat !== null && office.lng !== null)
 
-    if (latitude !== undefined || longitude !== undefined) {
+    const previewCorners = validBoundary(boundary)
+    if (previewCorners) {
+      officeLocations.push({
+        name: 'Office preview',
+        lat: previewCorners.reduce((sum, [lat]) => sum + lat, 0) / previewCorners.length,
+        lng: previewCorners.reduce((sum, [, lng]) => sum + lng, 0) / previewCorners.length,
+        corners: previewCorners,
+      })
+    } else if (latitude !== undefined || longitude !== undefined) {
       officeLocations.push({
         name: 'Office preview',
         lat: coordinate(latitude, -90, 90),
@@ -63,16 +89,13 @@ export default function MapPreview({ offices = EMPTY_LIST, locations = EMPTY_LIS
     officeLocations.forEach((office) => {
       if (office.lat === null || office.lng === null) return
       const center = [office.lat, office.lng]
+      const corners = office.corners || (office.geofence_type === 'POLYGON' ? validBoundary(office.boundary) : null)
       const radius = Number(office.radius_m)
-      if (Number.isFinite(radius) && radius > 0) {
-        const geofence = L.circle(center, {
-          radius,
-          color: '#070744',
-          weight: 2,
-          dashArray: '4 5',
-          fillColor: '#83C2F8',
-          fillOpacity: 0.24,
-        }).addTo(layers)
+      if (corners) {
+        const geofence = L.polygon(corners, GEOFENCE_STYLE).addTo(layers)
+        bounds.extend(geofence.getBounds())
+      } else if (Number.isFinite(radius) && radius > 0) {
+        const geofence = L.circle(center, { radius, ...GEOFENCE_STYLE }).addTo(layers)
         bounds.extend(geofence.getBounds())
       } else {
         bounds.extend(center)
@@ -106,9 +129,9 @@ export default function MapPreview({ offices = EMPTY_LIST, locations = EMPTY_LIS
     else map.setView(DEFAULT_CENTER, 5)
     const resizeTimer = window.setTimeout(() => map.invalidateSize(), 0)
     return () => window.clearTimeout(resizeTimer)
-  }, [offices, locations, latitude, longitude, radius_m])
+  }, [offices, locations, latitude, longitude, radius_m, boundary])
 
-  const isOfficePreview = latitude !== undefined || longitude !== undefined
+  const isOfficePreview = latitude !== undefined || longitude !== undefined || boundary !== undefined
   const office = offices.find((item) => coordinate(item.latitude, -90, 90) !== null && coordinate(item.longitude, -180, 180) !== null)
   const officeLabel = isOfficePreview
     ? 'Office preview'
@@ -117,12 +140,15 @@ export default function MapPreview({ offices = EMPTY_LIST, locations = EMPTY_LIS
       : offices.length > 1
         ? `${offices.length} office locations`
         : 'Office location'
+  const isRectangle = isOfficePreview ? boundary !== undefined : offices.length === 1 && office?.geofence_type === 'POLYGON'
   const radius = isOfficePreview ? radius_m : offices.length === 1 ? office?.radius_m : null
-  const radiusLabel = Number.isFinite(Number(radius)) && Number(radius) > 0
-    ? `${Math.round(Number(radius))} m radius`
-    : offices.length > 1
-      ? 'Geofence radii'
-      : 'Geofence radius'
+  const radiusLabel = isRectangle
+    ? 'Rectangle geofence'
+    : Number.isFinite(Number(radius)) && Number(radius) > 0
+      ? `${Math.round(Number(radius))} m radius`
+      : offices.length > 1
+        ? 'Office geofences'
+        : 'Geofence radius'
 
   return (
     <div className="map-preview-frame">

@@ -1,17 +1,41 @@
 from datetime import date
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.common import ORMModel
+from app.services.geofence import normalize_boundary
 
 
 class OfficeIn(BaseModel):
+    """A circle needs latitude/longitude/radius; a rectangle needs 4 `boundary` corners.
+
+    For a rectangle the centre is computed from the corners, so latitude/longitude may be omitted.
+    """
+
     name: str = Field(min_length=2, max_length=120)
     address: str | None = Field(default=None, max_length=255)
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
-    radius_m: int = Field(ge=20, le=5000)
+    geofence_type: Literal["CIRCLE", "POLYGON"] = "CIRCLE"
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    radius_m: int = Field(default=100, ge=20, le=5000)
+    boundary: list[tuple[float, float]] | None = None
+    boundary_buffer_m: int = Field(default=20, ge=0, le=200)
     is_active: bool = True
+
+    @model_validator(mode="after")
+    def check_shape(self):
+        if self.geofence_type == "POLYGON":
+            if not self.boundary:
+                raise ValueError("Enter the 4 corner points of the office rectangle")
+            corners, centre_lat, centre_lng = normalize_boundary(self.boundary)
+            self.boundary = corners
+            self.latitude, self.longitude = round(centre_lat, 7), round(centre_lng, 7)
+        else:
+            if self.latitude is None or self.longitude is None:
+                raise ValueError("Enter the office latitude and longitude")
+            self.boundary = None
+        return self
 
 
 class OfficeOut(ORMModel):
@@ -21,6 +45,9 @@ class OfficeOut(ORMModel):
     latitude: float
     longitude: float
     radius_m: int
+    geofence_type: Literal["CIRCLE", "POLYGON"]
+    boundary: list[tuple[float, float]] | None
+    boundary_buffer_m: int
     is_active: bool
 
 
@@ -30,6 +57,9 @@ class OfficeGeofenceOut(ORMModel):
     latitude: float
     longitude: float
     radius_m: int
+    geofence_type: Literal["CIRCLE", "POLYGON"]
+    boundary: list[tuple[float, float]] | None
+    boundary_buffer_m: int
 
 
 class CompanySettingsIO(ORMModel):
