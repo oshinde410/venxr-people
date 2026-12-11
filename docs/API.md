@@ -48,9 +48,11 @@ Employees can opt in through `POST /api/auth/auto-attendance-consent` and withdr
 `DELETE /api/auth/auto-attendance-consent`. The visible app submits a GPS sample to
 `POST /api/attendance/auto-attendance/sample` about once a minute. A valid inside sample checks in
 automatically; two continuous minutes of valid outside samples check out. Unknown or delayed
-samples reset the exit timer. This is foreground-only and requires location consent; intermediate
-sample coordinates are not stored. A manual checkout suppresses automatic re-entry until the app
-observes the device outside the office boundary.
+samples reset the exit timer. Sample responses include `checkout_in_seconds`, which the app uses
+to display the remaining checkout countdown; a valid sample at or after zero confirms checkout.
+This is foreground-only and requires location consent; intermediate sample coordinates are not
+stored. A manual checkout suppresses automatic re-entry until the app observes the device outside
+the office boundary.
 
 `GET /api/attendance/me/today` includes `location_points` for the authenticated employee's current
 day office check-ins and check-outs. These coordinates are not included in manager, team, history

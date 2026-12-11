@@ -115,6 +115,7 @@ class AutoAttendanceSampleOut(BaseModel):
     action: Literal["CHECKED_IN", "CHECKED_OUT", "NONE"]
     state: Literal["INSIDE", "OUTSIDE", "UNKNOWN", "WFH"]
     outside_since: datetime | None = None
+    checkout_in_seconds: int | None = None
 
 
 class DaySummary(BaseModel):

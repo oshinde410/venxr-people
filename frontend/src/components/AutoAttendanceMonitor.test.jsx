@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -65,6 +65,20 @@ describe('automatic attendance monitor', () => {
       { position: null, location_status: 'DENIED' },
     ))
     unmount()
+  })
+
+  it('shows and counts down the server-reported automatic checkout grace period', async () => {
+    mocks.locate.mockResolvedValue({ latitude: 18.52, longitude: 73.85, accuracy_m: 12 })
+    mocks.post.mockResolvedValue({
+      data: { action: 'NONE', state: 'OUTSIDE', checkout_in_seconds: 120 },
+    })
+    render(<AutoAttendanceMonitor />)
+
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('02:00'))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1050))
+    })
+    expect(screen.getByRole('status').textContent).toContain('01:59')
   })
 
   it('does not request GPS while the app is hidden', async () => {

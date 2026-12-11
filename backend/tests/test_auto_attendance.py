@@ -41,13 +41,17 @@ def test_auto_attendance_requires_consent_and_checks_in_then_checks_out_after_gr
     assert first_outside.json()["action"] == "NONE"
     assert first_outside.json()["state"] == "OUTSIDE"
     assert first_outside.json()["outside_since"]
+    assert first_outside.json()["checkout_in_seconds"] == 120
 
     frozen.advance(minutes=1)
-    assert sample(client, org["emp"], pos(800)).json()["action"] == "NONE"
+    halfway = sample(client, org["emp"], pos(800))
+    assert halfway.json()["action"] == "NONE"
+    assert halfway.json()["checkout_in_seconds"] == 60
     frozen.advance(minutes=1)
     checked_out = sample(client, org["emp"], pos(800))
     assert checked_out.status_code == 200, checked_out.text
     assert checked_out.json()["action"] == "CHECKED_OUT"
+    assert checked_out.json()["checkout_in_seconds"] is None
     db.refresh(session)
     assert session.status == "COMPLETED"
     assert session.closed_by == ClosedBy.AUTO_GEOFENCE
@@ -67,6 +71,7 @@ def test_unknown_location_resets_continuous_outside_grace(client, db, office, or
     restarted = sample(client, org["emp"], pos(800))
     assert restarted.json()["action"] == "NONE"
     assert datetime.fromisoformat(restarted.json()["outside_since"].replace("Z", "+00:00")) == frozen.now
+    assert restarted.json()["checkout_in_seconds"] == 120
 
 
 def test_manual_checkout_suppresses_auto_reentry_until_device_is_outside(

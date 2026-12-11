@@ -96,6 +96,7 @@ export default function Layout() {
       </nav>
 
       <main className="content" id="main">
+        <AutoAttendanceMonitor />
         <Outlet />
       </main>
 

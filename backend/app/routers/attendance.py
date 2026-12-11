@@ -1,6 +1,7 @@
 """GPS attendance endpoints (module M1)."""
 import csv
 import io
+import math
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -213,8 +214,18 @@ def auto_attendance_sample(
     if action != "CHECKED_OUT":
         active.auto_geofence_last_sample_at = now
         outside_since = active.auto_geofence_outside_since
+    checkout_in_seconds = (
+        max(0, math.ceil((outside_since + AUTO_CHECKOUT_GRACE - now).total_seconds()))
+        if outside_since is not None
+        else None
+    )
     db.commit()
-    return AutoAttendanceSampleOut(action=action, state=state, outside_since=outside_since)
+    return AutoAttendanceSampleOut(
+        action=action,
+        state=state,
+        outside_since=outside_since,
+        checkout_in_seconds=checkout_in_seconds,
+    )
 
 
 @router.get("/me/today", response_model=TodayOut)
