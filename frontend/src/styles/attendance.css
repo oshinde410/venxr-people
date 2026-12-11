@@ -17,6 +17,8 @@
 .locating { display: flex; gap: var(--s1); align-items: center; color: var(--muted); font-size: 14px; }
 .day-row { display: grid; grid-template-columns: 1fr auto; gap: 4px var(--s2); padding: 12px 0; border-bottom: 1px solid var(--line); }
 .day-row:last-child { border-bottom: none; }
+.map-preview { width: 100%; min-height: 160px; border: 1.5px solid var(--navy); border-radius: 12px; box-shadow: 2px 3px 0 var(--navy); overflow: hidden; background: var(--lavender); isolation: isolate; }
+.map-preview .leaflet-container { width: 100%; height: 100%; font-family: var(--font-body); }
 
 /* Team calendar */
 .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }

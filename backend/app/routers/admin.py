@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user, require_admin, require_super_admin
 from app.models import AuditLog, Holiday, Office, User
-from app.schemas.admin import CompanySettingsIO, HolidayIn, HolidayOut, OfficeIn, OfficeOut
+from app.schemas.admin import CompanySettingsIO, HolidayIn, HolidayOut, OfficeGeofenceOut, OfficeIn, OfficeOut
 from app.schemas.common import Message
 from app.services.notify import audit
 from app.services.settings import get_company_settings
@@ -17,16 +17,22 @@ from app.services.settings import get_company_settings
 router = APIRouter(prefix="/api", tags=["admin"])
 
 
-# ---------- Offices (geofences) — Super-admin only ----------
+# ---------- Offices and geofences ----------
 
 @router.get("/offices", response_model=list[OfficeOut])
 def list_offices(_: User = Depends(require_admin), db: Session = Depends(get_db)):
     return list(db.scalars(select(Office).order_by(Office.name)))
 
 
+@router.get("/offices/geofences", response_model=list[OfficeGeofenceOut])
+def office_geofences(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Active office locations and radii used to display check-in maps."""
+    return list(db.scalars(select(Office).where(Office.is_active.is_(True)).order_by(Office.name)))
+
+
 @router.get("/offices/names")
 def office_names(_: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """What employees see: names only, never coordinates."""
+    """Return names only for callers that don't need the geofence map."""
     return [{"id": o.id, "name": o.name}
             for o in db.scalars(select(Office).where(Office.is_active.is_(True)).order_by(Office.name))]
 

@@ -4,10 +4,13 @@ import { Building2, Laptop, Loader2, LocateFixed, MapPin, ShieldCheck } from 'lu
 import { api, errorCode, errorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { explainGeoError, useGeolocation } from '../hooks/useGeolocation'
-import { useNow, useOnline } from '../hooks/useApi'
+import { useApi, useNow, useOnline } from '../hooks/useApi'
 import { formatMinutes, formatTime, humanMinutes } from '../utils/format'
 import { Alert, Button, Modal } from './ui'
+import MapPreview from './MapPreview'
 import { useToast } from './Toast'
+
+const NO_GEOFENCES = []
 
 /**
  * The daily check-in / check-out card. Success is only shown after the server confirms;
@@ -23,10 +26,14 @@ export default function AttendanceCard({ onChange, compact = false }) {
   const [busy, setBusy] = useState(null)          // 'in' | 'out' | null
   const [problem, setProblem] = useState(null)    // { message, retry }
   const [consentOpen, setConsentOpen] = useState(false)
+  const [confirmIn, setConfirmIn] = useState(false)
   const [confirmOut, setConfirmOut] = useState(false)
   const offsetRef = useRef(0)                     // server clock - device clock (ms)
   const pendingAction = useRef(null)
   const now = useNow(1000)
+  const officeGeofences = useApi('/offices/geofences', {
+    enabled: consentOpen || confirmIn || confirmOut,
+  })
 
   // Keep the latest callback in a ref so an inline `onChange` prop doesn't re-trigger loading.
   const onChangeRef = useRef(onChange)
@@ -93,12 +100,17 @@ export default function AttendanceCard({ onChange, compact = false }) {
   }
 
   const startCheckIn = (opts) => {
+    pendingAction.current = opts
     if (!hasConsent) {
-      pendingAction.current = opts
       setConsentOpen(true)
       return
     }
-    doCheckIn(opts)
+    setConfirmIn(true)
+  }
+
+  const confirmCheckIn = () => {
+    setConfirmIn(false)
+    doCheckIn(pendingAction.current || { useGps: true })
   }
 
   const giveConsent = async () => {
@@ -141,6 +153,16 @@ export default function AttendanceCard({ onChange, compact = false }) {
   }
 
   const onLeaveFullDay = today?.leave && !/half/.test(today.leave)
+  const geofences = officeGeofences.data || NO_GEOFENCES
+  const mapStatus = officeGeofences.loading
+    ? <p className="tiny muted" role="status">Loading office map…</p>
+    : officeGeofences.error
+      ? <Alert tone="danger" action={<Button size="sm" variant="secondary" onClick={officeGeofences.reload}>Retry map</Button>}>
+          Could not load office locations. Attendance is still checked against the server geofence.
+        </Alert>
+      : officeGeofences.data && !officeGeofences.data.length
+        ? <Alert tone="warning">No active office geofences are configured.</Alert>
+        : null
 
   return (
     <section className="punch-card" aria-label="Attendance">
@@ -216,8 +238,25 @@ export default function AttendanceCard({ onChange, compact = false }) {
         </div>
       )}
 
+      <Modal open={confirmIn} onClose={() => setConfirmIn(false)} title="Check in">
+        <div className="stack">
+          <MapPreview offices={geofences} height={190} />
+          {mapStatus}
+          <p className="small muted">
+            {pendingAction.current?.useGps
+              ? 'The circles show active office check-in areas.'
+              : 'WFH check-in does not use GPS. Office check-in areas are shown for reference.'}
+          </p>
+          <Button size="lg" block loading={busy === 'in'} disabled={Boolean(busy)} onClick={confirmCheckIn}>
+            Continue to check in
+          </Button>
+        </div>
+      </Modal>
+
       <Modal open={consentOpen} onClose={() => setConsentOpen(false)} title="Location for attendance">
         <div className="stack">
+          <MapPreview offices={geofences} height={160} />
+          {mapStatus}
           <div className="row" style={{ alignItems: 'flex-start' }}>
             <ShieldCheck size={28} color="var(--navy)" style={{ flexShrink: 0 }} />
             <p>Venxr People checks that you are inside the office when you check in. To do that it needs your phone's location.</p>
@@ -235,6 +274,9 @@ export default function AttendanceCard({ onChange, compact = false }) {
 
       <Modal open={confirmOut} onClose={() => setConfirmOut(false)} title="Check out now?">
         <div className="stack">
+          <MapPreview offices={geofences} height={190} />
+          {mapStatus}
+          <p className="small muted">Office check-in areas are shown for reference. You can check out from anywhere.</p>
           <p>You have worked <strong>{humanMinutes(liveMinutes)}</strong> today. You can check out from anywhere.</p>
           <div className="row">
             <Button variant="secondary" className="grow" onClick={() => setConfirmOut(false)}>Cancel</Button>

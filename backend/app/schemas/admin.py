@@ -24,6 +24,14 @@ class OfficeOut(ORMModel):
     is_active: bool
 
 
+class OfficeGeofenceOut(ORMModel):
+    id: int
+    name: str
+    latitude: float
+    longitude: float
+    radius_m: int
+
+
 class CompanySettingsIO(ORMModel):
     company_name: str = Field(min_length=1, max_length=120)
     timezone: str = Field(min_length=1, max_length=64)

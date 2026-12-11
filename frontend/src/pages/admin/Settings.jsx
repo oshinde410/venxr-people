@@ -6,6 +6,7 @@ import { useApi } from '../../hooks/useApi'
 import { explainGeoError, useGeolocation } from '../../hooks/useGeolocation'
 import { useToast } from '../../components/Toast'
 import { Alert, Button, Card, Field, Loadable, Modal, PageHead, StatusChip } from '../../components/ui'
+import MapPreview from '../../components/MapPreview'
 import { todayISO } from '../../utils/format'
 
 export default function Settings() {
@@ -130,6 +131,11 @@ export default function Settings() {
             <Field label="Longitude"><input className="input" type="number" step="any" value={office.longitude} onChange={(e) => setOffice((old) => ({ ...old, longitude: e.target.value }))} required /></Field>
           </div>
           <Field label="Check-in radius (metres)"><input className="input" type="number" min="20" max="5000" value={office.radius_m} onChange={(e) => setOffice((old) => ({ ...old, radius_m: e.target.value }))} /></Field>
+          <div className="stack-sm">
+            <span className="label">Office map and geofence radius</span>
+            <MapPreview latitude={office.latitude} longitude={office.longitude} radius_m={office.radius_m} />
+            <span className="tiny muted">The circle updates as you change the coordinates or radius.</span>
+          </div>
           <Field label="Status"><select className="input" value={String(office.is_active)} onChange={(e) => setOffice((old) => ({ ...old, is_active: e.target.value === 'true' }))}><option value="true">Active</option><option value="false">Inactive</option></select></Field>
           <Button type="button" variant="secondary" onClick={useLocation} loading={geo.status === 'locating'}><MapPin size={18} /> Use my current location</Button>
           {geo.accuracy && <div className="tiny muted">Fix accuracy: {geo.accuracy} m</div>}

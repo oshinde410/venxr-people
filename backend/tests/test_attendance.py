@@ -220,11 +220,23 @@ def test_only_super_admin_configures_offices(client, office, org):
     body = {"name": "New", "latitude": 18.5, "longitude": 73.8, "radius_m": 150, "is_active": True}
     assert client.post("/api/offices", headers=auth(org["hr"]), json=body).status_code == 403
     assert client.post("/api/offices", headers=auth(org["emp"]), json=body).status_code == 403
-    assert client.post("/api/offices", headers=auth(org["superadmin"]), json=body).status_code == 201
-    # Employees can see office names but never coordinates.
+    created = client.post("/api/offices", headers=auth(org["superadmin"]), json=body)
+    assert created.status_code == 201
+    inactive = client.post("/api/offices", headers=auth(org["superadmin"]), json={
+        **body, "name": "Inactive", "is_active": False,
+    })
+    assert inactive.status_code == 201
+    # The names endpoint stays names-only; geofence coordinates have a separate authenticated endpoint.
     names = client.get("/api/offices/names", headers=auth(org["emp"])).json()
     assert {"latitude", "longitude"}.isdisjoint(names[0])
     assert client.get("/api/offices", headers=auth(org["emp"])).status_code == 403
+    assert client.get("/api/offices/geofences").status_code == 401
+    geofences = client.get("/api/offices/geofences", headers=auth(org["emp"])).json()
+    assert {"id": office.id, "name": office.name, "latitude": office.latitude,
+            "longitude": office.longitude, "radius_m": office.radius_m} in geofences
+    assert {"id": created.json()["id"], "name": "New", "latitude": 18.5,
+            "longitude": 73.8, "radius_m": 150} in geofences
+    assert all(item["id"] != inactive.json()["id"] for item in geofences)
 
 
 def test_employee_cannot_view_team_attendance(client, org, frozen):

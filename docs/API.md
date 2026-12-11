@@ -8,6 +8,7 @@ Major route groups:
 - `/api/employees/*`: directory, employee administration and CSV import
 - `/api/departments`, `/api/org/*`: departments and reporting hierarchy
 - `/api/offices`, `/api/settings`, `/api/holidays`, `/api/audit-logs`: company configuration
+- `/api/offices/geofences`: active office coordinates and radii for authenticated map previews
 - `/api/attendance/*`: check-in/out, history, team view, export and regularisation
 - `/api/leave/*`: types, balances, requests, decisions and calendar
 - `/api/wfh/*`: WFH requests and decisions
