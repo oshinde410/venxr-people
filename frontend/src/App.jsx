@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import Layout from './components/Layout'
+import StatusPage from './components/StatusPage'
 import { Spinner } from './components/ui'
 import Login from './pages/Login'
 import ChangePassword from './pages/ChangePassword'
@@ -23,19 +24,35 @@ import Employees from './pages/admin/Employees'
 import LeaveSetup from './pages/admin/LeaveSetup'
 import Settings from './pages/admin/Settings'
 
+const PROTECTED_PATHS = [
+  'attendance', 'leave', 'wfh', 'approvals', 'team', 'people', 'people/:id', 'badges',
+  'expenses', 'policies', 'policies/:id', 'goals', 'appraisals', 'notifications', 'more',
+  'admin/employees', 'admin/leave', 'admin/settings',
+]
+
 function Guard({ allow, children }) {
-  return allow ? children : <Navigate to="/" replace />
+  return allow ? children : <StatusPage code={403} />
 }
 
 export default function App() {
   const auth = useAuth()
   if (auth.loading) return <div className="auth-wrap"><Spinner label="Loading Venxr People…" /></div>
-  if (!auth.user) return <Routes><Route path="*" element={<Login />} /></Routes>
+  if (!auth.user) {
+    return (
+      <Routes>
+        <Route path="/" element={<Login />} />
+        <Route path="/login" element={<Login />} />
+        {PROTECTED_PATHS.map((path) => <Route key={path} path={path} element={<StatusPage code={401} />} />)}
+        <Route path="*" element={<StatusPage code={404} />} />
+      </Routes>
+    )
+  }
   if (auth.user.must_change_password) return <ChangePassword />
 
   return (
     <Routes>
       <Route element={<Layout />}>
+        <Route path="login" element={<Navigate to="/" replace />} />
         <Route index element={<Home />} />
         <Route path="attendance" element={<Attendance />} />
         <Route path="leave" element={<Leave />} />
@@ -55,7 +72,7 @@ export default function App() {
         <Route path="admin/employees" element={<Guard allow={auth.isAdmin}><Employees /></Guard>} />
         <Route path="admin/leave" element={<Guard allow={auth.isAdmin}><LeaveSetup /></Guard>} />
         <Route path="admin/settings" element={<Guard allow={auth.isAdmin}><Settings /></Guard>} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<StatusPage code={404} />} />
       </Route>
     </Routes>
   )

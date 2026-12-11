@@ -69,6 +69,46 @@
 .auth-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
 .auth-divider::before, .auth-divider::after { content: ''; height: 1px; flex: 1; background: var(--border); }
 
+.access-status-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--s3);
+  background: var(--navy);
+}
+.access-status-card {
+  display: flex;
+  width: min(100%, 480px);
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s4) var(--s3);
+  border: 2px solid var(--navy);
+  border-radius: var(--radius);
+  background: var(--arctic);
+  box-shadow: 5px 5px 0 var(--sky);
+  text-align: center;
+}
+.access-status-code {
+  margin: 0;
+  color: var(--navy);
+  font-family: var(--font-heading);
+  font-size: clamp(72px, 16vw, 112px);
+  font-weight: 700;
+  line-height: .95;
+}
+.access-status-card h1 {
+  margin: 0;
+  color: var(--navy);
+  font-family: var(--font-heading);
+  font-size: 24px;
+}
+.access-status-description {
+  max-width: 360px;
+  color: var(--muted);
+}
+
 .grid-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--s2); }
 
 @media (max-width: 719px) {
