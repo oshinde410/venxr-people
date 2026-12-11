@@ -199,7 +199,7 @@ export default function Settings() {
               {data && <form className="grid-two" onSubmit={saveSettings}>
                 <Field label="Company name"><input className="input" value={data.company_name} onChange={setSetting('company_name')} /></Field>
                 <Field label="Work email domain" hint={data.email_domain === 'venxr.tech'
-                  ? 'Venxr registration is restricted to @venxr.tech; existing demo accounts are unaffected.'
+                  ? 'Venxr registrations accept @venxr.tech and @venanalytics.io; existing demo accounts are unaffected.'
                   : 'New account requests are matched to this organization by email domain.'}>
                     <input className="input" type="text" autoComplete="off" placeholder="company.com"
                       disabled={data.email_domain === 'venxr.tech'}

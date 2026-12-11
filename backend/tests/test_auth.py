@@ -208,7 +208,7 @@ def test_public_registration_waits_for_company_approval(client, org):
     assert login(client, "new.person@venxr-test.com", "a-secure-password").status_code == 200
 
 
-def test_venxr_new_accounts_require_venxr_domain_but_demo_login_is_unchanged(client, db):
+def test_venxr_new_accounts_allow_company_domains_but_demo_login_is_unchanged(client, db):
     venxr = Organization(
         name="Venxr", slug="venxr", email_domain="legacy.example", is_active=True,
     )
@@ -236,6 +236,17 @@ def test_venxr_new_accounts_require_venxr_domain_but_demo_login_is_unchanged(cli
         "requested_role": "EMPLOYEE",
     })
     assert accepted.status_code == 202
+    accepted_alias = client.post("/api/auth/register", json={
+        "email": "new.person@venanalytics.io",
+        "full_name": "New Person",
+        "password": "a-secure-password",
+        "requested_role": "EMPLOYEE",
+    })
+    assert accepted_alias.status_code == 202
+    db.info["tenant_id"] = venxr.id
+    assert db.query(User).filter_by(email="new.person@venanalytics.io").one().tenant_id == venxr.id
+    db.info["tenant_id"] = 1
+
     rejected = client.post("/api/auth/register", json={
         "email": "another.person@example.com",
         "full_name": "Another Person",
@@ -248,6 +259,15 @@ def test_venxr_new_accounts_require_venxr_domain_but_demo_login_is_unchanged(cli
     assert demo_login.status_code == 200
     assert demo_login.json()["user"]["email"] == "admin@example.com"
     assert login(client, "new.person@venxr.tech", "a-secure-password").status_code == 403
+    assert login(client, "new.person@venanalytics.io", "a-secure-password").status_code == 403
+
+    reserved_company_domain = client.post("/api/auth/register-company", json={
+        "company_name": "Ven Analytics",
+        "full_name": "New Founder",
+        "email": "founder@venanalytics.io",
+        "password": "a-secure-company-password",
+    })
+    assert reserved_company_domain.status_code == 409
 
     existing_demo_import = client.post(
         "/api/employees/import",
@@ -264,12 +284,28 @@ def test_venxr_new_accounts_require_venxr_domain_but_demo_login_is_unchanged(cli
     assert wrong_domain_import.status_code == 200
     assert wrong_domain_import.json()["errors"] == 1
 
+    alias_import = client.post(
+        "/api/employees/import",
+        headers=auth(demo_admin),
+        files={"file": ("alias.csv", "email,full_name\nnew.import@venanalytics.io,New Import\n", "text/csv")},
+    )
+    assert alias_import.status_code == 200
+    assert alias_import.json()["created"] == 1
+    assert alias_import.json()["errors"] == 0
+
     added_employee = client.post(
         "/api/employees",
         headers=auth(demo_admin),
         json={"email": "new.employee@venxr.tech", "full_name": "New Employee"},
     )
     assert added_employee.status_code == 201, added_employee.text
+    added_alias_employee = client.post(
+        "/api/employees",
+        headers=auth(demo_admin),
+        json={"email": "alias.employee@venanalytics.io", "full_name": "Alias Employee"},
+    )
+    assert added_alias_employee.status_code == 201, added_alias_employee.text
+
     wrong_domain_employee = client.post(
         "/api/employees",
         headers=auth(demo_admin),
@@ -289,6 +325,31 @@ def test_venxr_new_accounts_require_venxr_domain_but_demo_login_is_unchanged(cli
         },
     )
     assert change_domain.status_code == 400
+
+
+def test_google_registration_with_venanalytics_domain_uses_venxr_org(client, db, monkeypatch):
+    from types import SimpleNamespace
+    from google.oauth2 import id_token
+    from app.routers import auth as auth_router
+
+    venxr = Organization(name="Venxr", slug="venxr", email_domain="venxr.tech", is_active=True)
+    db.add(venxr)
+    db.commit()
+    monkeypatch.setattr(auth_router, "get_settings", lambda: SimpleNamespace(google_client_id="test-client"))
+    monkeypatch.setattr(id_token, "verify_oauth2_token", lambda *_args: {
+        "email": "google.user@venanalytics.io",
+        "email_verified": True,
+        "sub": "venanalytics-google-subject",
+        "name": "Google User",
+    })
+
+    response = client.post("/api/auth/google", json={"credential": "fake-google-credential"})
+
+    assert response.status_code == 200
+    assert response.json()["pending_approval"] is True
+    db.info["tenant_id"] = venxr.id
+    user = db.query(User).filter_by(email="google.user@venanalytics.io").one()
+    assert user.tenant_id == venxr.id
 
 
 def test_tenant_user_and_employee_data_are_isolated(client, db, org):

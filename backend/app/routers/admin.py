@@ -17,7 +17,9 @@ from app.schemas.admin import (
 from app.schemas.common import Message
 from app.services.files import IMAGE_TYPES, file_response, save_upload
 from app.services.notify import audit
-from app.services.organizations import VENXR_EMAIL_DOMAIN, VENXR_ORGANIZATION_SLUG
+from app.services.organizations import (
+    VENXR_EMAIL_DOMAIN, VENXR_ORGANIZATION_SLUG, organization_for_email_domain,
+)
 from app.services.settings import get_company_settings
 
 router = APIRouter(prefix="/api", tags=["admin"])
@@ -59,10 +61,7 @@ def _branding_out(db: Session, organization: Organization, settings: CompanySett
 def public_branding(email_domain: str = Query(default="", max_length=253), db: Session = Depends(get_db)):
     """Return only public branding for the active organization matching an email domain."""
     domain = email_domain.strip().lower().rstrip(".")
-    organization = db.scalar(select(Organization).where(
-        Organization.email_domain == domain,
-        Organization.is_active.is_(True),
-    )) if domain else None
+    organization = organization_for_email_domain(db, domain) if domain else None
     if organization is None:
         return BrandingOut()
     db.info["tenant_id"] = organization.id

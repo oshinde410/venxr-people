@@ -17,7 +17,7 @@ from app.schemas.auth import (
 from app.schemas.common import Message, UserOut
 from app.security import create_access_token, hash_password, verify_password
 from app.services.notify import audit, notify_approvers
-from app.services.organizations import organization_for_email
+from app.services.organizations import VENXR_EMAIL_DOMAINS, organization_for_email
 from app.services.ratelimit import login_limiter
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -143,7 +143,7 @@ def register_company(body: RegisterCompanyIn, db: Session = Depends(get_db)):
     existing_org = db.scalar(select(Organization).where(
         func.lower(Organization.email_domain) == domain,
     ))
-    if existing_org is not None:
+    if domain in VENXR_EMAIL_DOMAINS or existing_org is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "This email domain already belongs to an organization.")
     if _lookup_user_by_email(db, email) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "An account already exists for this email.")

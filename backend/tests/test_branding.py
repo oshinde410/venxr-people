@@ -59,3 +59,14 @@ def test_branding_upload_validates_image_and_remove_clears_the_asset(client, db,
     assert removed.status_code == 200 and removed.json()["login_background_url"] is None
     assert client.get(asset_url).status_code == 404
     assert db.query(StoredFile).count() == 0
+
+
+def test_venanalytics_domain_uses_venxr_public_branding(client, db):
+    venxr = Organization(name="Venxr", slug="venxr", email_domain="venxr.tech", is_active=True)
+    db.add(venxr)
+    db.commit()
+
+    response = client.get("/api/branding", params={"email_domain": "VENANALYTICS.IO"})
+
+    assert response.status_code == 200
+    assert response.json()["company_name"] == "Venxr"
